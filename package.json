@@ -1,0 +1,53 @@
+{
+  "author": "NinjaMonkeyGames",
+  "bugs": {
+    "url": "https://github.com/NinjaMonkeyGames/gm-code-guardian/issues"
+  },
+  "description": "gamemaker-project-ci-template",
+  "devDependencies": {
+    "@commitlint/config-conventional": "^21.2.2",
+    "@eslint/js": "^10.0.1",
+    "@eslint/json": "^2.1.0",
+    "@gamemaker/gm-cli": "^2.3.0",
+    "@semantic-release/changelog": "^7.0.0",
+    "@semantic-release/commit-analyzer": "^13.0.1",
+    "@semantic-release/github": "^12.0.9",
+    "@semantic-release/npm": "^13.1.5",
+    "@semantic-release/release-notes-generator": "^14.1.1",
+    "commitlint": "^21.2.2",
+    "conventional-changelog-conventionalcommits": "^9.3.1",
+    "cspell": "^10.3.0",
+    "eslint": "^10.11.0",
+    "eslint-plugin-jsdoc": "^63.3.3",
+    "eslint-plugin-json-schema-validator": "^6.3.1",
+    "eslint-plugin-jsonc": "^3.4.2",
+    "globals": "^17.12.0",
+    "i": "^0.3.7",
+    "jsonc-eslint-parser": "^3.3.0",
+    "markdownlint-cli2": "^0.23.2",
+    "npm": "^11.19.1",
+    "semantic-release": "^25.0.9",
+    "shellcheck": "^1.1.0",
+    "typescript-eslint": "^8.70.0"
+  },
+  "homepage": "https://github.com/NinjaMonkeyGames/gm-code-guardian#readme",
+  "keywords": [
+    "template",
+    "gamemaker",
+    "ci",
+    "workflow"
+  ],
+  "license": "GPL-3.0",
+  "main": "index.js",
+  "name": "gm-code-guardian",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/NinjaMonkeyGames/gm-code-guardian.git"
+  },
+  "scripts": {
+    "lint:eslint": "eslint --config .config/eslint.config.js .",
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "type": "module",
+  "version": "1.0.1"
+}
