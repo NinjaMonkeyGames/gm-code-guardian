@@ -3,40 +3,37 @@
 // =============================================================================
 // 1. Set window caption.
 // 2. Unit testing setup.
-// 3. Load error controller and generate example tile/grid data.
+// 3. Load error controller.
 // =============================================================================
 
 // [1] SET WINDOW CAPTION //
 
-window_set_caption("GameMaker Code Gurdian v" + GM_version); // Set window caption text. [1.1]
+window_set_caption("GameMaker Code Guardian v" + GM_version); // Show project name and game version. [1.1]
+
 
 // [2] UNIT TESTING //
 
 /**
- * @description Runs unit tests if it detects a CI environment.
+ * @description Enables debug mode and runs unit tests if it detects a CI environment.
  */
- 
-global.debug_enabled = environment_get_variable("CI") != "";   
 
-if (global.debug_enabled == true) 
+// Debug mode is on whenever the CI environment variable is set [2.1]
+
+global.debug_enabled = environment_get_variable("CI") != "";
+
+// Create the unit test object in debug mode only [2.2]
+
+if (global.debug_enabled == true)
 {
-    global.unit_test = instance_create_layer(0, 0, "lyr_gui", obj_unit_test); // [2.1]
+    global.unit_test = instance_create_layer(0, 0, "lyr_gui", obj_unit_test);
 }
 
 
-// [3] LOAD GRID CONTROLLER //
+// [3] LOAD ERROR CONTROLLER //
 
 /**
- * @description Loads grid controller object with example tile data.
+ * @description Creates the error controller singleton.
  */
-global.grid_controller = instance_create_layer(0, 0, "lyr_gui", obj_error_controller); // Generate instance of error controller object. [3.1]
 
-
-// Generate example grid instances [3.3]
-
-//error_controller = new obj_error_controller.grid(,,,,,,,,,,,,_tile_data); // Generate example grid instance (uses constructor defaults).
-
-
-// Generate unit test object.
-
-if global.debug_enabled == true then global.unit_test = instance_create_layer(0, 0, "lyr_gui", obj_unit_test);
+global.error_controller = instance_create_layer(0, 0, "lyr_gui", obj_error_controller); // Create the error controller instance. [3.1]
+global.error_controller1 = instance_create_layer(0, 0, "lyr_gui", obj_error_controller); 

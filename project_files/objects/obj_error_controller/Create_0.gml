@@ -1,54 +1,97 @@
-/// Create Event
+// =============================================================================
+// ERROR CONTROLLER OVERVIEW
+// =============================================================================
+//
+// CREATE EVENT
+//   0   Constants
+//       0.1 Sentry endpoint   0.2 Sentry public key
+//   1   Controller initialisation
+//       1.1 Singleton guard   1.2 State
+//   2   Error API
+//       2.1 error_report
+//
+// OTHER EVENTS
+//   3   Async HTTP: log the Sentry response
+//   4   Clean Up:   release the global handle
+// =============================================================================
 
-randomize(); // Without this, irandom gives the same IDs every run
+// Sentry envelope endpoint for this project [0.1]
 
-// --- Config ---
-sentry_key = "e118b1a48b98538caf17db2aeb9182ec";
-sentry_dsn = "https://o4507427525361664.ingest.de.sentry.io/api/4512590398881872/envelope/";
+#macro DSN "https://o4507427525361664.ingest.de.sentry.io/api/4512590398881872/envelope/"
 
-// --- Generate a unique 32-char hex event ID ---
-sentry_event_id = function()
+// Sentry public key (safe to ship in client code) [0.2]
+
+#macro SENTRY_KEY "e118b1a48b98538caf17db2aeb9182ec"
+
+// Singleton guard [1.1]
+// Triggers if obj_error_controller is created more than once.
+// This instance is already counted during its own Create event, so more than one means a duplicate.
+
+if (instance_number(obj_error_controller) > 1)
 {
-    var _hex = "0123456789abcdef";
-    var _s = "";
-    repeat (32) _s += string_char_at(_hex, irandom(15) + 1);
-    return _s;
+    var _text = "A singleton pattern has been implemented for this object. Please don't call me again! RTFM";
+
+    // Report through the original controller, using this section's id as the error code.
+    // This duplicate can't report for itself: error_report isn't defined yet at this point,
+    // and its Async HTTP event would never fire once it is destroyed.
+
+    if (variable_global_exists("error_controller") && !is_undefined(global.error_controller) && instance_exists(global.error_controller))
+    {
+        global.error_controller.error_report(1.1, _text);
+    }
+		else
+    {
+        show_debug_message(_text); // No original handle to report through.
+    }
+
+    instance_destroy();
+    exit;
 }
 
-// --- Send a message event to Sentry ---
-sentry_send_message = function(_message, _level)
-{
-    var _id = sentry_event_id();
-    var _ts = floor((date_current_datetime() - 25569) * 86400); // Unix timestamp
+// State [1.2]
 
-    var _body = "{\"event_id\":\"" + _id + "\"}\n"
-              + "{\"type\":\"event\"}\n"
-              + "{\"event_id\":\"" + _id + "\","
-              + "\"timestamp\":" + string(_ts) + ","
-              + "\"platform\":\"other\","
-              + "\"level\":\"" + _level + "\","
-              + "\"message\":\"" + _message + "\"}\n";
+req_id = undefined;         // Id of the latest Sentry request, read by the Async HTTP event.
+
+randomize();                // Without this, every run generates the same event ids.
+
+// error_report [2.1]
+
+/**
+ @function error_report
+ @description Prints an error to the debug console and/or sends it to Sentry as a new event.
+ @param {Real}   _error_code     Identifies the code block the error was generated from.
+ @param {String} _error_text     Human-readable text describing the issue.
+ @param {Bool}   [_log_sentry]   Send the error to sentry.io.
+ @param {Bool}   [_print_error]  Print the error to the debug console.
+ @returns {Real|Undefined} Id of the Sentry request, or undefined if nothing was sent.
+ */
+function error_report(_error_code, _error_text, _log_sentry = true, _print_error = true)
+{
+    if (_print_error) then show_debug_message("ERROR " + string(_error_code) + ": " + _error_text);
+
+    if (!_log_sentry) then return undefined;
+
+    // Sentry silently drops repeated event ids, so every report needs a fresh one.
+
+    var _id = "";
+
+    repeat (32) _id += string_char_at("0123456789abcdef", irandom(15) + 1);
+
+    // An envelope is three JSON lines: envelope header, item header, event payload.
+    // json_stringify handles quote and backslash escaping in the error text.
+
+    var _event = { event_id: _id, platform: "other", level: "error", message: _error_text, extra: { error_code: _error_code } };
+
+    var _body = json_stringify({ event_id: _id }) + "\n"
+              + json_stringify({ type: "event" }) + "\n"
+              + json_stringify(_event) + "\n";
 
     var _h = ds_map_create();
     _h[? "Content-Type"]  = "application/x-sentry-envelope";
-    _h[? "X-Sentry-Auth"] = "Sentry sentry_version=7, sentry_client=gml-test/0.1, sentry_key=" + sentry_key;
+    _h[? "X-Sentry-Auth"] = "Sentry sentry_version=7, sentry_client=gml-guardian/0.1, sentry_key=" + SENTRY_KEY;
 
-    var _req = http_request(sentry_dsn, "POST", _h, _body);
+    req_id = http_request(DSN, "POST", _h, _body);
     ds_map_destroy(_h);
 
-    show_debug_message("REQUEST SENT, id " + string(_req) + ", event_id " + _id);
-    return _req;
+    return req_id;
 }
-
-// --- Send the test event ---
-req_id = sentry_send_message("GML connection test", "info");
-
-// --- Error test functions ---
-function err_test_level_3()
-{
-    var _list = [1, 2, 3];
-    return _list[10];              // Out of range: throws a GML exception.
-}
-
-function err_test_level_2() { return err_test_level_3(); }
-function err_test_level_1() { return err_test_level_2(); }
