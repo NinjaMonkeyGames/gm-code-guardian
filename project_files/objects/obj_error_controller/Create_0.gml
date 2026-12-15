@@ -30,15 +30,17 @@ struct =
 };
 
 list = ds_list_create();
-//ds_list_add(list, 0);
-//ds_list_add(list, 0);
+ds_list_add(list, 0);
 
-example("A", 0, true, 90, obj_unit_test, array, struct, list);
+map = ds_map_create();
+ds_map_add(map, "key", 0);   // uncomment to make the map non-empty and pass
+
+example("A", 0, true, 90, obj_unit_test, array, struct, list, map);
 
 
 // ---------- EXAMPLE FUNCTION ----------
 
-function example(_letter, _number, _bool, _whitelist, _asset, _array, _struct, _list)
+function example(_letter, _number, _bool, _whitelist, _asset, _array, _struct, _list, _map)
 {
     validate
     (
@@ -51,9 +53,9 @@ function example(_letter, _number, _bool, _whitelist, _asset, _array, _struct, _
             { type: "array", minlen: 1, maxlen: 3 },
             { type: "struct" },
             { type: "ds_list", minlen: 1, maxlen: 3 },
-            //{ type: "ds_map" }
+            { type: "ds_map", minlen: 1, maxlen: 10 }
         ],
-        [_letter, _number, _bool, _whitelist, _asset, _array, _struct, _list],
+        [_letter, _number, _bool, _whitelist, _asset, _array, _struct, _list, _map],
         "example"
     );
 }
@@ -89,6 +91,7 @@ function validate_value(_value, _rule, _label)
         case "string":
 
             if (!is_string(_value)) throw $"{_label}: expected a string, got {typeof(_value)}";
+
             if (variable_struct_exists(_rule, "minlen") && string_length(_value) < _rule.minlen) throw $"{_label}: string shorter than {_rule.minlen}";
             if (variable_struct_exists(_rule, "maxlen") && string_length(_value) > _rule.maxlen) throw $"{_label}: string longer than {_rule.maxlen}";
 
@@ -98,6 +101,7 @@ function validate_value(_value, _rule, _label)
 
             if (!is_real(_value) || is_nan(_value)) throw $"{_label}: expected a real number, got {typeof(_value)}";
             if (_rule[$ "int"] == true && _value != floor(_value)) throw $"{_label}: expected an integer, got {_value}";
+
             if (variable_struct_exists(_rule, "min") && _value < _rule.min) throw $"{_label}: {_value} is below min {_rule.min}";
             if (variable_struct_exists(_rule, "max") && _value > _rule.max) throw $"{_label}: {_value} is above max {_rule.max}";
 
@@ -161,6 +165,7 @@ function validate_value(_value, _rule, _label)
         case "array":
 
             if (!is_array(_value)) throw $"{_label}: expected an array, got {typeof(_value)}";
+
             if (variable_struct_exists(_rule, "minlen") && array_length(_value) < _rule.minlen) throw $"{_label}: array shorter than {_rule.minlen}";
             if (variable_struct_exists(_rule, "maxlen") && array_length(_value) > _rule.maxlen) throw $"{_label}: array longer than {_rule.maxlen}";
 
@@ -175,6 +180,7 @@ function validate_value(_value, _rule, _label)
         case "ds_list":
 
             if (typeof(_value) != "ref" || !ds_exists(_value, ds_type_list)) throw $"{_label}: not a valid ds_list";
+
             if (variable_struct_exists(_rule, "minlen") && ds_list_size(_value) < _rule.minlen) throw $"{_label}: list shorter than {_rule.minlen}";
             if (variable_struct_exists(_rule, "maxlen") && ds_list_size(_value) > _rule.maxlen) throw $"{_label}: list longer than {_rule.maxlen}";
 
@@ -183,6 +189,9 @@ function validate_value(_value, _rule, _label)
         case "ds_map":
 
             if (typeof(_value) != "ref" || !ds_exists(_value, ds_type_map)) throw $"{_label}: not a valid ds_map";
+
+            if (variable_struct_exists(_rule, "minlen") && ds_map_size(_value) < _rule.minlen) throw $"{_label}: map smaller than {_rule.minlen}";
+            if (variable_struct_exists(_rule, "maxlen") && ds_map_size(_value) > _rule.maxlen) throw $"{_label}: map larger than {_rule.maxlen}";
 
         break;
 
