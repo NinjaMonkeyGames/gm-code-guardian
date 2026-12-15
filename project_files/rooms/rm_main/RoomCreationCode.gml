@@ -36,6 +36,25 @@ if (global.debug_enabled == true)
  */
 
 global.error_controller = instance_create_layer(0, 0, "lyr_gui", obj_error_controller); // Create the error controller instance. [3.1]
-//global.error_controller1 = instance_create_layer(0, 0, "lyr_gui", obj_error_controller); 
+//global.error_controller1 = instance_create_layer(0, 0, "lyr_gui", obj_error_controller);
 
-test();
+//var a = 0, b = 0, c = 0;
+
+//try
+//{
+    //c = a div b;
+//}
+
+//catch( _exception)
+//{
+//    show_debug_message(_exception.message);
+//    show_debug_message(_exception.longMessage);
+//    show_debug_message(_exception.script);
+//    show_debug_message(_exception.stacktrace);
+//}
+
+//finally
+//{
+//	show_message("caught");
+//}
+
