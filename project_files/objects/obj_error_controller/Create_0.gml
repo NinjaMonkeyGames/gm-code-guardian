@@ -19,33 +19,53 @@ exception_unhandled_handler(function(_ex)
     return 0;
 });
 
-example("A", 0, true, 91);
+// ---------- TEST CODE (Create event) ----------
 
-function example(_letter, _number, _bool, _multi) 
+array = [0];
+
+struct =
 {
-    test = validate
-	(
+    a : 20,
+    b : "Hello World"
+};
+
+list = ds_list_create();
+//ds_list_add(list, 0);
+//ds_list_add(list, 0);
+
+example("A", 0, true, 90, obj_unit_test, array, struct, list);
+
+
+// ---------- EXAMPLE FUNCTION ----------
+
+function example(_letter, _number, _bool, _whitelist, _asset, _array, _struct, _list)
+{
+    validate
+    (
         [
             { type: "string", minlen: 1, maxlen: 1 },
             { type: "real", int: true, min: 0, max: 9 },
-			{ type: "bool" },
-			{ type: "multi", allowed: [0, 90, "auto", true] },
-			//{ type: "asset", kind: "sprite" },
-			
+            { type: "bool" },
+            { type: "whitelist", allowed: [0, 90, "auto", true] },
+            { type: "asset", kind: "object" },
+            { type: "array", minlen: 1, maxlen: 3 },
+            { type: "struct" },
+            { type: "ds_list", minlen: 1, maxlen: 3 },
+            //{ type: "ds_map" }
         ],
-        [_letter, _number, _bool, _multi],
+        [_letter, _number, _bool, _whitelist, _asset, _array, _struct, _list],
         "example"
     );
-	
-	//show_message(test);
 }
 
-/// @function validate(_rules, _args, [_fname])
-/// @description										Checks each argument against its rule. Throws an error on the first failure. Never alters values.
-/// @param									{Array}		_rules  One rule per argument, matched by position. Each is a struct or a named rule (string).
-/// @param									{Array}		_args   The values to check, in the same order as the rules.
-/// @param									{String}	[_fname]  Name of the calling function, used in error messages.
 
+// ---------- VALIDATOR ----------
+
+/// @function validate(_rules, _args, _fname)
+/// @description Checks each argument against its rule. Throws an error on the first failure. Never alters values.
+/// @param {Array}  _rules  One rule per argument, matched by position.
+/// @param {Array}  _args   The values to check, in the same order as the rules.
+/// @param {String} _fname  Name of the calling function, used in error messages.
 function validate(_rules, _args, _fname)
 {
     if (array_length(_args) > array_length(_rules))
@@ -67,24 +87,32 @@ function validate_value(_value, _rule, _label)
     switch (_rule.type)
     {
         case "string":
+
             if (!is_string(_value)) throw $"{_label}: expected a string, got {typeof(_value)}";
             if (variable_struct_exists(_rule, "minlen") && string_length(_value) < _rule.minlen) throw $"{_label}: string shorter than {_rule.minlen}";
             if (variable_struct_exists(_rule, "maxlen") && string_length(_value) > _rule.maxlen) throw $"{_label}: string longer than {_rule.maxlen}";
+
         break;
 
         case "real":
+
             if (!is_real(_value) || is_nan(_value)) throw $"{_label}: expected a real number, got {typeof(_value)}";
             if (_rule[$ "int"] == true && _value != floor(_value)) throw $"{_label}: expected an integer, got {_value}";
             if (variable_struct_exists(_rule, "min") && _value < _rule.min) throw $"{_label}: {_value} is below min {_rule.min}";
             if (variable_struct_exists(_rule, "max") && _value > _rule.max) throw $"{_label}: {_value} is above max {_rule.max}";
+
         break;
 
         case "bool":
+
             if (!is_bool(_value)) throw $"{_label}: expected a bool, got {typeof(_value)}";
+
         break;
 
-        case "multi":
+        case "whitelist":
+
             var _found = false;
+
             for (var i = 0; i < array_length(_rule.allowed); i++)
             {
                 // strict: type and value must both match, so 1 does not match true
@@ -94,34 +122,72 @@ function validate_value(_value, _rule, _label)
                     break;
                 }
             }
+
             if (!_found) throw $"{_label}: '{_value}' is not an allowed value";
+
         break;
 
         case "asset":
+
             if (typeof(_value) != "ref") throw $"{_label}: expected an asset reference, got {typeof(_value)}";
+
             if (variable_struct_exists(_rule, "kind"))
             {
                 var _ok = false;
+
                 switch (_rule.kind)
                 {
-                    case "sprite":   _ok = sprite_exists(_value);   break;
-                    case "sound":    _ok = audio_exists(_value);    break;
-                    case "object":   _ok = object_exists(_value);   break;
-                    case "room":     _ok = room_exists(_value);     break;
-                    case "font":     _ok = font_exists(_value);     break;
-                    case "path":     _ok = path_exists(_value);     break;
-                    case "script":   _ok = script_exists(_value);   break;
-                    case "timeline": _ok = timeline_exists(_value); break;
-					case "sequence":   _ok = sequence_exists(_value);   break;
-					case "animcurve":  _ok = animcurve_exists(_value);  break;
+                    case "sprite":     _ok = sprite_exists(_value);     break;
+                    case "sound":      _ok = audio_exists(_value);      break;
+                    case "object":     _ok = object_exists(_value);     break;
+                    case "room":       _ok = room_exists(_value);       break;
+                    case "font":       _ok = font_exists(_value);       break;
+                    case "path":       _ok = path_exists(_value);       break;
+                    case "script":     _ok = script_exists(_value);     break;
+                    case "timeline":   _ok = timeline_exists(_value);   break;
+                    case "sequence":   _ok = sequence_exists(_value);   break;
+                    case "animcurve":  _ok = animcurve_exists(_value);  break;
 
-                    default: throw $"{_label}: unknown asset kind '{_rule.kind}'";
+                    default:
+                        // Deliberately unsupported: tileset, shader, particle (no reliable exists check).
+                        throw $"{_label}: unknown asset kind '{_rule.kind}'";
                 }
+
                 if (!_ok) throw $"{_label}: not a valid {_rule.kind}";
             }
+
+        break;
+
+        case "array":
+
+            if (!is_array(_value)) throw $"{_label}: expected an array, got {typeof(_value)}";
+            if (variable_struct_exists(_rule, "minlen") && array_length(_value) < _rule.minlen) throw $"{_label}: array shorter than {_rule.minlen}";
+            if (variable_struct_exists(_rule, "maxlen") && array_length(_value) > _rule.maxlen) throw $"{_label}: array longer than {_rule.maxlen}";
+
+        break;
+
+        case "struct":
+
+            if (!is_struct(_value)) throw $"{_label}: expected a struct, got {typeof(_value)}";
+
+        break;
+
+        case "ds_list":
+
+            if (typeof(_value) != "ref" || !ds_exists(_value, ds_type_list)) throw $"{_label}: not a valid ds_list";
+            if (variable_struct_exists(_rule, "minlen") && ds_list_size(_value) < _rule.minlen) throw $"{_label}: list shorter than {_rule.minlen}";
+            if (variable_struct_exists(_rule, "maxlen") && ds_list_size(_value) > _rule.maxlen) throw $"{_label}: list longer than {_rule.maxlen}";
+
+        break;
+
+        case "ds_map":
+
+            if (typeof(_value) != "ref" || !ds_exists(_value, ds_type_map)) throw $"{_label}: not a valid ds_map";
+
         break;
 
         default:
+
             throw $"{_label}: unknown rule type '{_rule.type}'";
     }
 }
