@@ -19,6 +19,23 @@ exception_unhandled_handler(function(_ex)
     return 0;
 });
 
+// ---------- SCHEMAS ----------
+
+global.schemas = {};
+
+global.schemas[$ "example"] =
+[
+    { type: "string", minlen: 1, maxlen: 1 },
+    { type: "real", int: true, min: 0, max: 9 },
+    { type: "bool" },
+    { type: "whitelist", allowed: [0, 90, "auto", true] },
+    { type: "asset", kind: "object" },
+    { type: "array", minlen: 1, maxlen: 3 },
+    { type: "struct" },
+    { type: "ds_list", minlen: 1, maxlen: 3 },
+    { type: "ds_map", minlen: 1, maxlen: 10 }
+];
+
 // ---------- TEST CODE (Create event) ----------
 
 array = [0];
@@ -35,29 +52,13 @@ ds_list_add(list, 0);
 map = ds_map_create();
 ds_map_add(map, "key", 0);   // uncomment to make the map non-empty and pass
 
-example("A", 0, true, 90, obj_unit_test, array, struct, list, map);
-
+example("A", 0, true, 970, obj_unit_test, array, struct, list, map);
 
 // ---------- EXAMPLE FUNCTION ----------
 
 function example(_letter, _number, _bool, _whitelist, _asset, _array, _struct, _list, _map)
 {
-    validate
-    (
-        [
-            { type: "string", minlen: 1, maxlen: 1 },
-            { type: "real", int: true, min: 0, max: 9 },
-            { type: "bool" },
-            { type: "whitelist", allowed: [0, 90, "auto", true] },
-            { type: "asset", kind: "object" },
-            { type: "array", minlen: 1, maxlen: 3 },
-            { type: "struct" },
-            { type: "ds_list", minlen: 1, maxlen: 3 },
-            { type: "ds_map", minlen: 1, maxlen: 10 }
-        ],
-        [_letter, _number, _bool, _whitelist, _asset, _array, _struct, _list, _map],
-        "example"
-    );
+    validate("example", [_letter, _number, _bool, _whitelist, _asset, _array, _struct, _list, _map]);
 }
 
 
@@ -68,8 +69,21 @@ function example(_letter, _number, _bool, _whitelist, _asset, _array, _struct, _
 /// @param {Array}  _rules  One rule per argument, matched by position.
 /// @param {Array}  _args   The values to check, in the same order as the rules.
 /// @param {String} _fname  Name of the calling function, used in error messages.
-function validate(_rules, _args, _fname)
+
+/// @function validate(_fname, _args)
+/// @description Looks up the schema registered under _fname and checks each argument against it. Throws on the first failure. Never alters values.
+/// @param {String} _fname  Name the schema is registered under. Also used in error messages.
+/// @param {Array}  _args   The values to check, in the same order as the schema's rules.
+
+function validate(_fname, _args)
 {
+    if (!variable_struct_exists(global.schemas, _fname))
+    {
+        throw $"{_fname}: no schema registered under this name";
+    }
+
+    var _rules = global.schemas[$ _fname];
+
     if (array_length(_args) > array_length(_rules))
     {
         throw $"{_fname}: got {array_length(_args)} arguments but only {array_length(_rules)} rules";
@@ -84,6 +98,7 @@ function validate(_rules, _args, _fname)
 
 /// @function validate_value(_value, _rule, _label)
 /// @description Checks one value against one rule. Throws on failure.
+
 function validate_value(_value, _rule, _label)
 {
     switch (_rule.type)
