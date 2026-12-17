@@ -30,29 +30,53 @@ global.schemas[$ "example"] =
     { type: "bool" },
     { type: "whitelist", allowed: [0, 90, "auto", true] },
     { type: "asset", kind: "object" },
-    { type: "array", minlen: 1, maxlen: 3 },
-    { type: "struct" },
-    { type: "ds_list", minlen: 1, maxlen: 3 },
-    { type: "ds_map", minlen: 1, maxlen: 10 }
+
+    { type: "array", minlen: 1, maxlen: 3, positions: [
+        { type: "real" },
+        { type: "string" },
+        { type: "bool" }
+    ]},
+
+    { type: "struct", fields: {
+        a: { type: "real" },
+        b: { type: "string" },
+        c: { type: "bool" }
+    }},
+
+    { type: "ds_list", minlen: 1, maxlen: 3, positions: [
+        { type: "real" },
+        { type: "string" },
+        { type: "string" }
+    ]},
+
+    { type: "ds_map", minlen: 1, maxlen: 10, fields: {
+        key: { type: "real" }
+    }}
 ];
 
 // ---------- TEST CODE (Create event) ----------
 
-array = [0];
+array[0] = 1;
+array[1] = "1";
+array[2] = true;
+array[3] = true;
 
 struct =
 {
-    a : 20,
-    b : "Hello World"
+    a : 1,
+    b : "1",
+	c : true
 };
 
 list = ds_list_create();
-ds_list_add(list, 0);
+ds_list_add(list, 1);
+ds_list_add(list, "1");
+ds_list_add(list, "true");
 
 map = ds_map_create();
 ds_map_add(map, "key", 0);   // uncomment to make the map non-empty and pass
 
-example("A", 0, true, 970, obj_unit_test, array, struct, list, map);
+example("A", 0, true, 90, obj_unit_test, array, struct, list, map);
 
 // ---------- EXAMPLE FUNCTION ----------
 
@@ -184,11 +208,45 @@ function validate_value(_value, _rule, _label)
             if (variable_struct_exists(_rule, "minlen") && array_length(_value) < _rule.minlen) throw $"{_label}: array shorter than {_rule.minlen}";
             if (variable_struct_exists(_rule, "maxlen") && array_length(_value) > _rule.maxlen) throw $"{_label}: array longer than {_rule.maxlen}";
 
+            // items: one rule applied to every element
+            if (variable_struct_exists(_rule, "items"))
+            {
+                for (var i = 0; i < array_length(_value); i++)
+                {
+                    validate_value(_value[i], _rule.items, $"{_label}[{i}]");
+                }
+            }
+
+            // positions: one rule per index
+            if (variable_struct_exists(_rule, "positions"))
+            {
+                if (array_length(_value) != array_length(_rule.positions)) throw $"{_label}: expected {array_length(_rule.positions)} elements, got {array_length(_value)}";
+
+                for (var i = 0; i < array_length(_value); i++)
+                {
+                    validate_value(_value[i], _rule.positions[i], $"{_label}[{i}]");
+                }
+            }
+
         break;
 
         case "struct":
 
             if (!is_struct(_value)) throw $"{_label}: expected a struct, got {typeof(_value)}";
+
+            if (variable_struct_exists(_rule, "fields"))
+            {
+                var _names = struct_get_names(_rule.fields);
+
+                for (var i = 0; i < array_length(_names); i++)
+                {
+                    var _field = _names[i];
+
+                    if (!variable_struct_exists(_value, _field)) throw $"{_label}.{_field}: missing field";
+
+                    validate_value(_value[$ _field], _rule.fields[$ _field], $"{_label}.{_field}");
+                }
+            }
 
         break;
 
@@ -199,6 +257,17 @@ function validate_value(_value, _rule, _label)
             if (variable_struct_exists(_rule, "minlen") && ds_list_size(_value) < _rule.minlen) throw $"{_label}: list shorter than {_rule.minlen}";
             if (variable_struct_exists(_rule, "maxlen") && ds_list_size(_value) > _rule.maxlen) throw $"{_label}: list longer than {_rule.maxlen}";
 
+            // positions: one rule per index
+            if (variable_struct_exists(_rule, "positions"))
+            {
+                if (ds_list_size(_value) != array_length(_rule.positions)) throw $"{_label}: expected {array_length(_rule.positions)} entries, got {ds_list_size(_value)}";
+
+                for (var i = 0; i < ds_list_size(_value); i++)
+                {
+                    validate_value(ds_list_find_value(_value, i), _rule.positions[i], $"{_label}[{i}]");
+                }
+            }
+
         break;
 
         case "ds_map":
@@ -207,6 +276,21 @@ function validate_value(_value, _rule, _label)
 
             if (variable_struct_exists(_rule, "minlen") && ds_map_size(_value) < _rule.minlen) throw $"{_label}: map smaller than {_rule.minlen}";
             if (variable_struct_exists(_rule, "maxlen") && ds_map_size(_value) > _rule.maxlen) throw $"{_label}: map larger than {_rule.maxlen}";
+
+            // fields: one rule per key
+            if (variable_struct_exists(_rule, "fields"))
+            {
+                var _keys = struct_get_names(_rule.fields);
+
+                for (var i = 0; i < array_length(_keys); i++)
+                {
+                    var _key = _keys[i];
+
+                    if (!ds_map_exists(_value, _key)) throw $"{_label}.{_key}: missing key";
+
+                    validate_value(ds_map_find_value(_value, _key), _rule.fields[$ _key], $"{_label}.{_key}");
+                }
+            }
 
         break;
 
