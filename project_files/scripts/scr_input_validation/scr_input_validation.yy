@@ -1,0 +1,13 @@
+{
+  "$GMScript":"v1",
+  "%Name":"scr_input_validation",
+  "isCompatibility":false,
+  "isDnD":false,
+  "name":"scr_input_validation",
+  "parent":{
+    "name":"gm-code-guardian",
+    "path":"gm-code-guardian.yyp",
+  },
+  "resourceType":"GMScript",
+  "resourceVersion":"2.0",
+}

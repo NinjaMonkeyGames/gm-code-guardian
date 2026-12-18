@@ -1,69 +1,61 @@
 // =============================================================================
-// ERROR CONTROLLER OVERVIEW
+// INPUT VALIDATION OVERVIEW
 // =============================================================================
 //
-// CREATE EVENT
-//   1   Controller initialisation
-//       1.1 Singleton guard (paired with Cleanup 4.1)   1.2 Globals
-//   2   Exception handling
-//       2.1 Unhandled exception handler
-//           2.1a Log the message   2.1b Log the stack trace
-//           2.1c Reporting hook    2.1d Return value
-//   3   Validation
-//       3.1 Schemas
-//           3.1a Scalar rules (string, real, bool)
-//           3.1b Whitelist and asset rules
-//           3.1c Array rule      3.1d Struct rule
-//           3.1e ds_list rule    3.1f ds_map rule
-//       3.2 validate
-//           3.2a Schema lookup   3.2b Argument count check
-//           3.2c Rule loop
-//       3.3 validate_value
-//           3.3a string      3.3b real        3.3c bool
-//           3.3d whitelist   3.3e asset       3.3f array
-//           3.3g struct      3.3h ds_list     3.3i ds_map
-//           3.3j default (unknown rule type)
-//       3.4 Example function
-//       3.5 Test code
-//           3.5a Array   3.5b Struct   3.5c ds_list
-//           3.5d ds_map  3.5e Call the example function
+// Schema-based argument validation for functions. Top-level code in this
+// script runs once at game start, before the first room. Functions declared
+// here are global and callable from any object or script.
 //
-// OTHER EVENTS
-//   4   Cleanup: 4.1 release the global handle (only if this instance owns it)
+// 1   Initialisation
+//     1.1 Schema storage (lazy, safe regardless of script load order)
+// 2   Exception logging
+//     2.1 Unhandled exception handler (logs the throws raised by validate)
+//         2.1a Log the message   2.1b Log the stack trace
+//         2.1c Reporting hook    2.1d Return value
+// 3   Validation
+//     3.1 schema_register
+//     3.2 validate
+//         3.2a Schema lookup   3.2b Argument count check
+//         3.2c Rule loop
+//     3.3 validate_value
+//         3.3a string      3.3b real        3.3c bool
+//         3.3d whitelist   3.3e asset       3.3f array
+//         3.3g struct      3.3h ds_list     3.3i ds_map
+//         3.3j default (unknown rule type)
+// 4   Example function and its schema
+//     4.1 Schema registration
+//     4.2 Example function
+// 5   Test code
+//     5.1 validate_test (call manually, e.g. from a test object)
+//         5.1a Array   5.1b Struct   5.1c ds_list
+//         5.1d ds_map  5.1e Call the example function   5.1f Cleanup
 //
 // TAG KEY
 //   [n]      Stage            [n.n]    Section
 //   [n.na]   Sub-section      [n.na.n] Step inside a sub-section
+//
+// REMOVED FROM THE CREATE EVENT VERSION
+//   - Singleton guard and Cleanup event: a script has no instance, and
+//     top-level code only runs once, so duplicates cannot occur.
 // =============================================================================
 
 
-// [1] CONTROLLER INITIALISATION //
+// [1] INITIALISATION //
+
+// Schema storage [1.1]
+// Registered validation schemas, keyed by function name. Created lazily by
+// schema_register [3.1], so scripts that register schemas at the top level
+// work no matter which script runs first. This guard covers the case where
+// validate() runs before anything has registered.
+
+if (!variable_global_exists("schemas")) global.schemas = {};
+
+
+// [2] EXCEPTION LOGGING //
 
 /**
- * @description Enforces a single controller instance and sets up globals.
- */
-
-// Singleton guard [1.1]
-// A rejected duplicate still fires its Cleanup event, which is why Cleanup
-// only clears the handle when global.error_controller == id [4.1].
-
-if (variable_global_exists("error_controller") && instance_exists(global.error_controller))
-{
-    show_debug_message("A singleton pattern has been implemented for this object. Please don't call me again! RTFM");
-    instance_destroy();
-    exit;
-}
-
-// Globals [1.2]
-
-global.error_controller = id;   // Required by the singleton guard.
-global.schemas          = {};   // Registered validation schemas, keyed by function name.
-
-
-// [2] EXCEPTION HANDLING //
-
-/**
- * @description Catches any exception that is not handled by a try/catch.
+ * @description Logs any exception that is not handled by a try/catch, including
+ * the errors thrown by validate() and validate_value().
  */
 
 // Unhandled exception handler [2.1]
@@ -96,64 +88,23 @@ exception_unhandled_handler(function(_ex)
 // [3] VALIDATION //
 
 /**
- * @description Schema-based argument validation. Schemas are registered in
- * global.schemas, validate() walks the rules, validate_value() checks one value.
+ * @description Schema-based argument validation. Schemas are registered with
+ * schema_register(), validate() walks the rules, validate_value() checks one value.
  */
 
-// Schemas [3.1]
-// One schema per function: an array of rules, one rule per argument, matched by position.
+// schema_register [3.1]
 
-global.schemas[$ "example"] =
-[
-    // Scalar rules [3.1a]
+/// @function schema_register(_function_name, _rules)
+/// @description Registers a validation schema: an array of rules, one rule per argument, matched by position. Creates the schema store if it does not exist yet.
+/// @param {String} _function_name  Name the schema is registered under.
+/// @param {Array}  _rules          One rule struct per argument.
 
-    { type: "string", minlen: 1, maxlen: 1 },
-    { type: "real", int: true, min: 0, max: 9 },
-    { type: "bool" },
+function schema_register(_function_name, _rules)
+{
+    if (!variable_global_exists("schemas")) global.schemas = {};
 
-    // Whitelist and asset rules [3.1b]
-
-    { type: "whitelist", allowed: [0, 90, "auto", true] },
-    { type: "asset", kind: "object" },
-
-    // Array rule [3.1c]
-    // Each slot has its own type and bounds.
-
-    { type: "array", minlen: 1, maxlen: 4, positions: 
-	[
-        { type: "real", int: true, min: 0, max: 10 },
-        { type: "string", minlen: 1, maxlen: 5 },
-        { type: "bool" }
-    ]},
-
-    // Struct rule [3.1d]
-    // Each field has its own type and bounds.
-
-    { type: "struct", fields:
-    {
-        a: { type: "real", min: 0, max: 100 },
-        b: { type: "string", minlen: 1, maxlen: 20 },
-        c: { type: "bool" }
-    }},
-
-    // ds_list rule [3.1e]
-    // Each entry has its own type and bounds.
-
-    { type: "ds_list", minlen: 1, maxlen: 3, positions:
-    [
-        { type: "real", min: 0, max: 10 },
-        { type: "string", minlen: 1, maxlen: 5 },
-        { type: "string", minlen: 1, maxlen: 5 }
-    ]},
-
-    // ds_map rule [3.1f]
-    // Each key has its own type and bounds.
-
-    { type: "ds_map", minlen: 1, maxlen: 10, fields:
-    {
-        key: { type: "real", min: 0, max: 100 }
-    }}
-];
+    global.schemas[$ _function_name] = _rules;
+}
 
 // validate [3.2]
 
@@ -166,7 +117,7 @@ function validate(_function_name, _args)
 {
     // Schema lookup [3.2a]
 
-    if (!variable_struct_exists(global.schemas, _function_name))
+    if (!variable_global_exists("schemas") || !variable_struct_exists(global.schemas, _function_name))
     {
         throw $"{_function_name}: no schema registered under this name";
     }
@@ -406,7 +357,66 @@ function validate_value(_value, _rule, _label)
     }
 }
 
-// Example function [3.4]
+
+// [4] EXAMPLE FUNCTION AND ITS SCHEMA //
+
+// Schema registration [4.1]
+// One schema per function: an array of rules, one rule per argument, matched by position.
+// In real use, register each schema at the top level of the script that owns the function.
+
+schema_register("example",
+[
+    // Scalar rules
+
+    { type: "string", minlen: 1, maxlen: 1 },
+    { type: "real", int: true, min: 0, max: 9 },
+    { type: "bool" },
+
+    // Whitelist and asset rules
+
+    { type: "whitelist", allowed: [0, 90, "auto", true] },
+    { type: "asset", kind: "object" },
+
+    // Array rule
+    // Each slot has its own type and bounds.
+
+    { type: "array", minlen: 1, maxlen: 4, positions:
+    [
+        { type: "real", int: true, min: 0, max: 10 },
+        { type: "string", minlen: 1, maxlen: 5 },
+        { type: "bool" }
+    ]},
+
+    // Struct rule
+    // Each field has its own type and bounds.
+
+    { type: "struct", fields:
+    {
+        a: { type: "real", min: 0, max: 100 },
+        b: { type: "string", minlen: 1, maxlen: 20 },
+        c: { type: "bool" }
+    }},
+
+    // ds_list rule
+    // Each entry has its own type and bounds.
+
+    { type: "ds_list", minlen: 1, maxlen: 3, positions:
+    [
+        { type: "real", min: 0, max: 10 },
+        { type: "string", minlen: 1, maxlen: 5 },
+        { type: "string", minlen: 1, maxlen: 5 }
+    ]},
+
+    // ds_map rule
+    // Each key has its own type and bounds.
+
+    { type: "ds_map", minlen: 1, maxlen: 10, fields:
+    {
+        key: { type: "real", min: 0, max: 100 }
+    }}
+]);
+
+// Example function [4.2]
 // Shows the intended pattern: validate the arguments first, then run the body.
 
 function example(_letter, _number, _bool, _whitelist, _asset, _array, _struct, _list, _map)
@@ -414,36 +424,54 @@ function example(_letter, _number, _bool, _whitelist, _asset, _array, _struct, _
     validate("example", [_letter, _number, _bool, _whitelist, _asset, _array, _struct, _list, _map]);
 }
 
-// Test code [3.5]
-// Builds a valid set of arguments, so the call at [3.5e] should pass.
 
-// Array [3.5a]
+// [5] TEST CODE //
 
-array[0] = 1;
-array[1] = "1";
-array[2] = true;
+// validate_test [5.1]
 
-// Struct [3.5b]
+/// @function validate_test()
+/// @description Builds a valid set of arguments and calls example(), which should pass. Call manually (e.g. from a test object's Create event). Requires obj_unit_test to exist. Cleans up its ds structures afterwards.
 
-struct =
+function validate_test()
 {
-    a : 1,
-    b : "1",
-    c : true
-};
+    // Array [5.1a]
 
-// ds_list [3.5c]
+    var _test_array = [1, "1", true];
 
-list = ds_list_create();
-ds_list_add(list, 1);
-ds_list_add(list, "1");
-ds_list_add(list, "true");
+    // Struct [5.1b]
 
-// ds_map [3.5d]
+    var _test_struct =
+    {
+        a : "1",
+        b : "1",
+        c : true
+    };
 
-map = ds_map_create();
-ds_map_add(map, "key", 0);   // Remove this line to see the empty-map failure.
+    // ds_list [5.1c]
 
-// Call the example function [3.5e]
+    var _test_list = ds_list_create();
+    ds_list_add(_test_list, 1);
+    ds_list_add(_test_list, "1");
+    ds_list_add(_test_list, "true");
 
-example("A", 0, true, 90, obj_unit_test, array, struct, list, map);
+    // ds_map [5.1d]
+
+    var _test_map = ds_map_create();
+    ds_map_add(_test_map, "key", 0);   // Remove this line to see the empty-map failure.
+
+    // Call the example function [5.1e]
+    // The finally block guarantees cleanup even if validation throws.
+
+    try
+    {
+        example("A", 0, true, 90, obj_unit_test, _test_array, _test_struct, _test_list, _test_map);
+        show_debug_message("validate_test: passed");
+    }
+    finally
+    {
+        // Cleanup [5.1f]
+
+        ds_list_destroy(_test_list);
+        ds_map_destroy(_test_map);
+    }
+}

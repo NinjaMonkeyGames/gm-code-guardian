@@ -19,9 +19,9 @@
   },
   "name":"gm-code-guardian",
   "resources":[
-    {"id":{"name":"obj_error_controller","path":"objects/obj_error_controller/obj_error_controller.yy",},},
     {"id":{"name":"obj_unit_test","path":"objects/obj_unit_test/obj_unit_test.yy",},},
     {"id":{"name":"rm_main","path":"rooms/rm_main/rm_main.yy",},},
+    {"id":{"name":"scr_input_validation","path":"scripts/scr_input_validation/scr_input_validation.yy",},},
   ],
   "resourceType":"GMProject",
   "resourceVersion":"2.0",

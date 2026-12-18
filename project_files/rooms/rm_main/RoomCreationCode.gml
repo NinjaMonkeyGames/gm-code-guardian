@@ -3,7 +3,6 @@
 // =============================================================================
 // 1. Set window caption.
 // 2. Unit testing setup.
-// 3. Load error controller.
 // =============================================================================
 
 // [1] SET WINDOW CAPTION //
@@ -28,15 +27,7 @@ if (global.debug_enabled == true)
     global.unit_test = instance_create_layer(0, 0, "lyr_gui", obj_unit_test);
 }
 
-
-// [3] LOAD ERROR CONTROLLER //
-
-/**
- * @description Creates the error controller singleton.
- */
-
-global.error_controller = instance_create_layer(0, 0, "lyr_gui", obj_error_controller); // Create the error controller instance. [3.1]
-//global.error_controller1 = instance_create_layer(0, 0, "lyr_gui", obj_error_controller);
+validate_test();
 
 //var a = 0, b = 0, c = 0;
 
