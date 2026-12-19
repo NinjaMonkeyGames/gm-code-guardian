@@ -19,9 +19,11 @@
   },
   "name":"gm-code-guardian",
   "resources":[
+    {"id":{"name":"obj_error_handle","path":"objects/obj_error_handle/obj_error_handle.yy",},},
     {"id":{"name":"obj_unit_test","path":"objects/obj_unit_test/obj_unit_test.yy",},},
     {"id":{"name":"rm_main","path":"rooms/rm_main/rm_main.yy",},},
     {"id":{"name":"scr_input_validation","path":"scripts/scr_input_validation/scr_input_validation.yy",},},
+    {"id":{"name":"spr_unit_test","path":"sprites/spr_unit_test/spr_unit_test.yy",},},
   ],
   "resourceType":"GMProject",
   "resourceVersion":"2.0",

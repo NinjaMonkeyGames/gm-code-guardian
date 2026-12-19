@@ -27,25 +27,4 @@ if (global.debug_enabled == true)
     global.unit_test = instance_create_layer(0, 0, "lyr_gui", obj_unit_test);
 }
 
-validate_test();
-
-//var a = 0, b = 0, c = 0;
-
-//try
-//{
-    //c = a div b;
-//}
-
-//catch( _exception)
-//{
-//    show_debug_message(_exception.message);
-//    show_debug_message(_exception.longMessage);
-//    show_debug_message(_exception.script);
-//    show_debug_message(_exception.stacktrace);
-//}
-
-//finally
-//{
-//	show_message("caught");
-//}
-
+global.error_handler = instance_create_layer(0, 0, "lyr_gui", obj_error_handle);
