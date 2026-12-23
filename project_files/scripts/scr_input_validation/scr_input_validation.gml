@@ -6,251 +6,282 @@
 // script runs once at game start, before the first room. Functions declared
 // here are global and callable from any object or script.
 //
-// 1   Initialisation
-//     1.1 Schema storage (lazy, safe regardless of script load order)
-// 2   Exception logging
-//     2.1 Unhandled exception handler (logs the throws raised by validate)
-//         2.1a Log the message   2.1b Log the stack trace
-//         2.1c Reporting hook    2.1d Return value
-// 3   Validation
-//     3.1 schema_register
-//     3.2 validate
-//         3.2a Schema lookup   3.2b Argument count check
-//         3.2c Rule loop       3.2d After hook (cross-argument checks)
-//     3.3 validate_value
-//         3.3a nullable        3.3b string      3.3c real
-//         3.3d bool            3.3e colour      3.3f whitelist
-//         3.3g asset           3.3h array       3.3i struct
-//         3.3j ds_list         3.3k ds_map      3.3l custom
-//         3.3m default (unknown rule type)
-//         3.3n check callback (runs after the built-in checks)
-// 4   Example function and its schema
-//     4.1 Schema registration
-//     4.2 Example function
-// 5   Test code
-//     5.1 validate_test (call manually, e.g. from a test object)
-//         5.1a Array   5.1b Struct   5.1c ds_list   5.1d ds_map
-//         5.1e Tilemap 5.1f Call the example function   5.1g Cleanup
+// 0   Initialisation
+//     0.1 Schema storage
+// 1   Validation
+//     1.1 schema_register
+//         1.1a Schema check
+//     1.2 validate
+//         1.2a Schema lookup   1.2b Argument count check
+//         1.2c Rule loop
+//     1.3 validate_value
+//         1.3a nullable        1.3b string      1.3c real
+//         1.3d int32 / int64   1.3e bool        1.3f colour
+//         1.3g asset           1.3h whitelist   1.3i array
+//         1.3j struct          1.3k ds_list     1.3l ds_map
+//         1.3m default (unknown rule type)
+//         1.3n check callback (runs after the built-in checks)
+//     1.4 validate_is_ds
+//     1.5 validate_fail
+// 2   Schema checking
+//     2.1 schema_check
+//     2.2 schema_check_rule
+//         2.2a Rule shape      2.2b Type        2.2c Options
+//         2.2d Required        2.2e Limits      2.2f Bit-width limits
+//         2.2g sprite_index fields
+//     2.3 schema_check_kind
+//     2.4 schema_check_table
+//     2.5 schema_fail
+// 3   Schemas
+//     3.1 example function
+//         3.1a string   3.1b real    3.1c bool    3.1d whitelist
+//         3.1e array    3.1f struct  3.1g ds_list 3.1h ds_map
+//
+// CALL STYLE
+//   validate("function_name", _arg0, _arg1, _arg2, ...);
+//   Arguments are passed in the same order as the schema's rules, spread out
+//   (not wrapped in an array).
 //
 // RULE REFERENCE
-//   Any rule        nullable: true      undefined is accepted (skips all checks)
-//   Any rule        check(_value, _label)   extra check that runs after the
-//                                       built-in checks pass. Throws on failure.
-//   string          minlen, maxlen
-//   real            int, min, max, min_exclusive, max_exclusive
+//   string          minlen, maxlen      characters
+//   real            number, min, max    number: "whole", "decimal" or "either" (default)
+//                                       min and max are inclusive
+//   int32           min, max            whole number inside a signed 32-bit integer
+//   int64           min, max            whole number inside a signed 64-bit integer
 //   bool            (no options)
 //   colour          (whole number 0 to 16777215)
-//   whitelist       allowed: [...]      strict match on type and value
-//   asset           kind, allow_none    allow_none accepts -1 and noone
+//   asset           kind                optional: "sprite", "sound", "object", "room",
+//                                       "font", "path", "script", "timeline",
+//                                       "sequence", "animcurve"
+//   whitelist       allowed: [...]      any datatype, strict match on type and value
 //   array           minlen, maxlen, items, positions
-//   struct          fields, strict      strict rejects fields not in "fields"
+//   struct          fields, sprite_index
+//                   (sprite_index: { sprite: "field", index: "field" } = that index must exist in that sprite)
 //   ds_list         minlen, maxlen, positions
 //   ds_map          minlen, maxlen, fields
-//   custom          check (required)    no built-in checks, only the callback
 //
-// SCHEMA OPTIONS
-//   schema_register(name, rules, after)
-//   after(_args, _function_name) runs once every per-argument rule has passed.
-//   _args is padded with undefined up to the rule count. Throws on failure.
+// OPTIONS ON ANY RULE
+//   nullable: true                    undefined is accepted, all other checks skipped
+//   check: function(_value, _label)   extra check that runs after the built-in checks
+//                                     pass. Use validate_fail() to report a failure.
+//
+// Every limit is optional. Leave it out and that limit is not checked.
+// Containers nest to any depth: a rule inside items, positions or fields can
+// itself be an array, struct, ds_list or ds_map rule.
+//
+// NUMBER TYPES
+//   real    any number, whole or fractional (a 64-bit double).
+//   int32   whole number from -2147483648 to 2147483647. Accepts a plain real
+//           or a value typed int32.
+//   int64   whole number from -2^63 to 2^63 - 1. Accepts a plain real, int32 or
+//           int64 value. A plain real is only exact up to 2^53 (9007199254740992),
+//           so pass very large values as int64 values, not reals.
+//   Unsigned types are not supported: GameMaker has no unsigned integer type,
+//   and a real cannot hold 2^64 - 1 exactly.
+//
+// EXTRA DATA
+//   Where a rule lists what it expects (struct fields, ds_map fields, array or
+//   ds_list positions), anything beyond that list fails: unexpected struct
+//   fields, unexpected ds_map keys, and extra array or ds_list elements.
+//   Rules with no such list (for example items only) accept any content.
+//
+// ERRORS
+//   Every data failure is thrown by validate_fail [1.5]. The fixed wording of
+//   each message is written in UPPERCASE in the source, and validate_fail also
+//   converts the whole message (including the values in it) to UPPERCASE, so
+//   validation errors stand out from other errors.
+//
+// SCHEMA ERRORS
+//   schema_register runs schema_check [2.1] on every schema as it registers, at
+//   game start. A mistake in a schema (unknown option, wrong kind of value,
+//   missing type, min above max) throws via schema_fail [2.5] with the prefix
+//   SCHEMA ERROR, so it is easy to tell apart from a data error.
 //
 // TAG KEY
 //   [n]      Stage            [n.n]    Section
 //   [n.na]   Sub-section      [n.na.n] Step inside a sub-section
-//
-// REMOVED FROM THE CREATE EVENT VERSION
-//   - Singleton guard and Cleanup event: a script has no instance, and
-//     top-level code only runs once, so duplicates cannot occur.
+//   A step that is a single line is commented inline at the end of that line.
+//   In the schemas stage, a section is a main function (such as the example function)
+//   or the group of helper functions that belong to it. Each argument group is a sub-section.
+//   Stage numbers start at 0. A comment that describes code is followed by a blank line.
 // =============================================================================
 
 
-// [1] INITIALISATION //
+// [0] INITIALISATION //
 
-// Schema storage [1.1]
-// Registered validation schemas, keyed by function name. Created lazily by
-// schema_register [3.1], so scripts that register schemas at the top level
-// work no matter which script runs first. This guard covers the case where
-// validate() runs before anything has registered.
+// Schema storage [0.1]
+// Registered validation schemas, keyed by function name. Created here, and
+// again by schema_register [1.1] if needed, so registering works no matter
+// which script runs first.
 
 if (!variable_global_exists("schemas")) global.schemas = {};
 
 
-// [3] VALIDATION //
+// [1] VALIDATION //
 
-/**
- * @description Schema-based argument validation. Schemas are registered with
- * schema_register(), validate() walks the rules, validate_value() checks one value.
- */
+// schema_register [1.1]
 
-// schema_register [3.1]
+/// @function                               schema_register(_function_name, _rules)
+/// @description                            Checks the schema is well formed, then registers it: an array of rules, one rule per argument, matched by position.
+/// @param        {String}  _function_name  Name the schema is registered under.
+/// @param        {Array}   _rules          One rule struct per argument.
 
-/// @function schema_register(_function_name, _rules, [_after])
-/// @description Registers a validation schema: an array of rules, one rule per argument, matched by position. Creates the schema store if it does not exist yet.
-/// @param {String}   _function_name  Name the schema is registered under.
-/// @param {Array}    _rules          One rule struct per argument.
-/// @param {Function} [_after]        Optional cross-argument check: function(_args, _function_name). Runs after every per-argument rule has passed. Throws on failure.
-
-function schema_register(_function_name, _rules, _after = undefined)
+function schema_register(_function_name, _rules)
 {
-    if (!variable_global_exists("schemas")) global.schemas = {};
+    if (!variable_global_exists("schemas")) global.schemas = {};   // Make sure the store exists
 
-    global.schemas[$ _function_name] = { rules: _rules, after: _after };
+    // Schema check [1.1a]
+    // Throws a SCHEMA ERROR if the schema is malformed, so a bad schema fails at game start.
+
+    schema_check(_function_name, _rules);
+
+    global.schemas[$ _function_name] = _rules;
 }
 
-// validate [3.2]
+// validate [1.2]
 
-/// @function validate(_function_name, _args)
-/// @description Looks up the schema registered under _function_name and checks each argument against it. Throws on the first failure. Never alters values.
-/// @param {String} _function_name  Name the schema is registered under. Also used in error messages.
-/// @param {Array}  _args   The values to check, in the same order as the schema's rules.
+/// @function                               validate(_function_name, ...)
+/// @description                            Checks every argument after the name against the schema registered under that name. Throws on the first failure.
+/// @param        {String}  _function_name  Name the schema is registered under. Also used in error messages.
+/// @param        {Any}     ...             The values to check, in the same order as the schema's rules.
 
-function validate(_function_name, _args)
+function validate(_function_name)
 {
-    // Schema lookup [3.2a]
+    // Schema lookup [1.2a]
 
-    if (!variable_global_exists("schemas") || !variable_struct_exists(global.schemas, _function_name))
-    {
-        throw $"{_function_name}: no schema registered under this name";
-    }
+    var _rules = variable_global_exists("schemas") ? global.schemas[$ _function_name] : undefined;
 
-    var _schema = global.schemas[$ _function_name];
-    var _rules  = _schema.rules;
+    if (is_undefined(_rules)) validate_fail($"{_function_name}: NO SCHEMA REGISTERED UNDER THIS NAME");
 
-    // Argument count check [3.2b]
+    // Argument count check [1.2b]
     // Fewer arguments than rules is allowed (missing ones are checked as undefined).
 
-    if (array_length(_args) > array_length(_rules))
-    {
-        throw $"{_function_name}: got {array_length(_args)} arguments but only {array_length(_rules)} rules";
-    }
+    var _supplied = argument_count - 1;
 
-    // Rule loop [3.2c]
-    // _padded mirrors _args but is always as long as the rule list, so the
-    // after hook can index any argument safely.
+    if (_supplied > array_length(_rules)) validate_fail($"{_function_name}: GOT {_supplied} ARGUMENTS BUT ONLY {array_length(_rules)} RULES");
 
-    var _padded = array_create(array_length(_rules), undefined);
+    // Rule loop [1.2c]
+    // Argument i is argument[i + 1], because argument[0] is the function name.
 
     for (var i = 0; i < array_length(_rules); i++)
     {
-        var _value = (i < array_length(_args)) ? _args[i] : undefined;
-        _padded[i] = _value;
+        var _value = (i < _supplied) ? argument[i + 1] : undefined;
+
         validate_value(_value, _rules[i], $"{_function_name} arg {i}");
     }
-
-    // After hook [3.2d]
-    // Cross-argument checks. Every argument has already passed its own rule here.
-
-    if (!is_undefined(_schema.after)) _schema.after(_padded, _function_name);
 }
 
-// validate_value [3.3]
+// validate_value [1.3]
 
-/// @function validate_value(_value, _rule, _label)
-/// @description Checks one value against one rule. Throws on failure.
-/// @param {Any}    _value  The value to check.
-/// @param {Struct} _rule   The rule to check it against.
-/// @param {String} _label  Path to the value, used in error messages.
+/// @function                       validate_value(_value, _rule, _label)
+/// @description                    Checks one value against one rule. Throws on failure.
+/// @param        {Any}     _value  The value to check.
+/// @param        {Struct}  _rule   The rule to check it against.
+/// @param        {String}  _label  Path to the value, used in error messages.
 
 function validate_value(_value, _rule, _label)
 {
-    // nullable [3.3a]
-    // A nullable rule accepts undefined and skips every other check. In structs
-    // and ds_maps this also makes the field or key optional.
+    // nullable [1.3a]
+    // A nullable rule accepts undefined and skips every other check.
 
     if (_rule[$ "nullable"] == true && is_undefined(_value)) return;
 
     switch (_rule.type)
     {
-        // string [3.3b]
+        // string [1.3b]
+
         case "string":
 
-            // Type check [3.3b.1]
-            if (!is_string(_value)) throw $"{_label}: expected a string, got {typeof(_value)}";
+            if (!is_string(_value)) validate_fail($"{_label}: EXPECTED A STRING, GOT {typeof(_value)}");   // Type check [1.3b.1]
 
-            // Length bounds [3.3b.2]
-            if (variable_struct_exists(_rule, "minlen") && string_length(_value) < _rule.minlen) throw $"{_label}: string shorter than {_rule.minlen}";
-            if (variable_struct_exists(_rule, "maxlen") && string_length(_value) > _rule.maxlen) throw $"{_label}: string longer than {_rule.maxlen}";
+            // Length limits [1.3b.2]
+
+            if (variable_struct_exists(_rule, "minlen") && string_length(_value) < _rule.minlen) validate_fail($"{_label}: STRING LENGTH {string_length(_value)} IS BELOW MINLEN {_rule.minlen}");
+            if (variable_struct_exists(_rule, "maxlen") && string_length(_value) > _rule.maxlen) validate_fail($"{_label}: STRING LENGTH {string_length(_value)} IS ABOVE MAXLEN {_rule.maxlen}");
 
         break;
 
-        // real [3.3c]
+        // real [1.3c]
+
         case "real":
 
-            // Type check, NaN rejected [3.3c.1]
-            if (!is_real(_value) || is_nan(_value)) throw $"{_label}: expected a real number, got {typeof(_value)}";
+            if (!is_real(_value) || is_nan(_value)) validate_fail($"{_label}: EXPECTED A REAL NUMBER, GOT {typeof(_value)}");   // Type check, NaN rejected [1.3c.1]
 
-            // Integer check [3.3c.2]
-            if (_rule[$ "int"] == true && _value != floor(_value)) throw $"{_label}: expected an integer, got {_value}";
+            // Number kind [1.3c.2]
+            // number: "whole" (no fraction), "decimal" (has a fraction) or "either" (default).
 
-            // Inclusive range bounds [3.3c.3]
-            if (variable_struct_exists(_rule, "min") && _value < _rule.min) throw $"{_label}: {_value} is below min {_rule.min}";
-            if (variable_struct_exists(_rule, "max") && _value > _rule.max) throw $"{_label}: {_value} is above max {_rule.max}";
+            var _number = variable_struct_exists(_rule, "number") ? _rule.number : "either";
 
-            // Exclusive range bounds [3.3c.4]
-            if (variable_struct_exists(_rule, "min_exclusive") && _value <= _rule.min_exclusive) throw $"{_label}: {_value} must be greater than {_rule.min_exclusive}";
-            if (variable_struct_exists(_rule, "max_exclusive") && _value >= _rule.max_exclusive) throw $"{_label}: {_value} must be less than {_rule.max_exclusive}";
+            if (_number != "whole" && _number != "decimal" && _number != "either") validate_fail($"{_label}: UNKNOWN NUMBER KIND '{_number}'");
+            if (_number == "whole" && _value != floor(_value)) validate_fail($"{_label}: EXPECTED A WHOLE NUMBER, GOT {_value}");
+            if (_number == "decimal" && _value == floor(_value)) validate_fail($"{_label}: EXPECTED A DECIMAL NUMBER, GOT {_value}");
 
-        break;
+            // Range limits, inclusive [1.3c.3]
 
-        // bool [3.3d]
-        case "bool":
-
-            // Type check [3.3d.1]
-            if (!is_bool(_value)) throw $"{_label}: expected a bool, got {typeof(_value)}";
+            if (variable_struct_exists(_rule, "min") && _value < _rule.min) validate_fail($"{_label}: {_value} IS BELOW MIN {_rule.min}");
+            if (variable_struct_exists(_rule, "max") && _value > _rule.max) validate_fail($"{_label}: {_value} IS ABOVE MAX {_rule.max}");
 
         break;
 
-        // colour [3.3e]
-        case "colour":
+        // int32 / int64 [1.3d]
 
-            // Type check, NaN rejected [3.3e.1]
-            if (!is_real(_value) || is_nan(_value)) throw $"{_label}: expected a colour, got {typeof(_value)}";
+        case "int32":
+        case "int64":
 
-            // Whole number in the valid colour range (c_white = 16777215) [3.3e.2]
-            if (_value != floor(_value) || _value < 0 || _value > 16777215) throw $"{_label}: {_value} is not a valid colour";
+            // Type check: a number, not a bool and not NaN [1.3d.1]
 
-        break;
+            if (is_bool(_value) || (!is_real(_value) && !is_int32(_value) && !is_int64(_value)) || (is_real(_value) && is_nan(_value))) validate_fail($"{_label}: EXPECTED AN {_rule.type}, GOT {typeof(_value)}");
 
-        // whitelist [3.3f]
-        case "whitelist":
+            // Whole number that fits the bit width [1.3d.2]
+            // A value already typed int32 (or int64, for an int64 rule) always fits.
+            // Anything else must be whole and inside the signed range.
 
-            // Search the allowed values [3.3f.1]
-            var _found = false;
-
-            for (var i = 0; i < array_length(_rule.allowed); i++)
+            if (!(is_int32(_value) || (_rule.type == "int64" && is_int64(_value))))
             {
-                // strict: type and value must both match, so 1 does not match true
-                if (typeof(_value) == typeof(_rule.allowed[i]) && _value == _rule.allowed[i])
-                {
-                    _found = true;
-                    break;
-                }
+                var _limit = (_rule.type == "int32") ? power(2, 31) : power(2, 63);
+
+                if (_value != floor(_value)) validate_fail($"{_label}: EXPECTED A WHOLE NUMBER, GOT {_value}");
+                if (_value < -_limit || _value >= _limit) validate_fail($"{_label}: {_value} DOES NOT FIT IN A SIGNED {_rule.type}");
             }
 
-            // Reject if not found [3.3f.2]
-            if (!_found) throw $"{_label}: '{_value}' is not an allowed value";
+            // Range limits, inclusive [1.3d.3]
+
+            if (variable_struct_exists(_rule, "min") && _value < _rule.min) validate_fail($"{_label}: {_value} IS BELOW MIN {_rule.min}");
+            if (variable_struct_exists(_rule, "max") && _value > _rule.max) validate_fail($"{_label}: {_value} IS ABOVE MAX {_rule.max}");
 
         break;
 
-        // asset [3.3g]
+        // bool [1.3e]
+
+        case "bool":
+
+            if (!is_bool(_value)) validate_fail($"{_label}: EXPECTED A BOOL, GOT {typeof(_value)}");   // Type check [1.3e.1]
+
+        break;
+
+        // colour [1.3f]
+
+        case "colour":
+
+            if (!is_real(_value) || is_nan(_value)) validate_fail($"{_label}: EXPECTED A COLOUR, GOT {typeof(_value)}");   // Type check, NaN rejected [1.3f.1]
+            if (_value != floor(_value) || _value < 0 || _value > 16777215) validate_fail($"{_label}: {_value} IS NOT A VALID COLOUR");   // Whole number from 0 (c_black) to 16777215 (c_white) [1.3f.2]
+
+        break;
+
+        // asset [1.3g]
+
         case "asset":
 
-            // None sentinel [3.3g.1]
-            // With allow_none, -1 and noone pass without any further checks,
-            // including any check callback.
-            // These are plain reals, not asset references, so they must be
-            // caught before the type check.
+            if (typeof(_value) != "ref") validate_fail($"{_label}: EXPECTED AN ASSET REFERENCE, GOT {typeof(_value)}");   // Type check [1.3g.1]
 
-            if (_rule[$ "allow_none"] == true && is_real(_value) && (_value == -1 || _value == noone)) return;
+            // Kind check, only when the rule names a kind [1.3g.2]
 
-            // Type check [3.3g.2]
-            if (typeof(_value) != "ref") throw $"{_label}: expected an asset reference, got {typeof(_value)}";
-
-            // Kind check [3.3g.3]
             if (variable_struct_exists(_rule, "kind"))
             {
                 var _ok = false;
 
-                // Existence check per asset kind [3.3g.4]
+                // Existence check per asset kind [1.3g.3]
+
                 switch (_rule.kind)
                 {
                     case "sprite":     _ok = sprite_exists(_value);     break;
@@ -265,27 +296,49 @@ function validate_value(_value, _rule, _label)
                     case "animcurve":  _ok = animcurve_exists(_value);  break;
 
                     default:
-                        // Deliberately unsupported: tileset, shader, particle (no reliable exists check).
-                        throw $"{_label}: unknown asset kind '{_rule.kind}'";
+                        validate_fail($"{_label}: UNKNOWN ASSET KIND '{_rule.kind}'");
                 }
 
-                // Reject if the asset does not exist [3.3g.5]
-                if (!_ok) throw $"{_label}: not a valid {_rule.kind}";
+                if (!_ok) validate_fail($"{_label}: NOT A VALID {_rule.kind} ASSET");   // Reject if the asset is not of that kind [1.3g.4]
             }
 
         break;
 
-        // array [3.3h]
+        // whitelist [1.3h]
+
+        case "whitelist":
+
+            // Search the allowed values [1.3h.1]
+            // Strict: type and value must both match, so "90" and 90 are different entries.
+
+            var _found = false;
+
+            for (var i = 0; i < array_length(_rule.allowed); i++)
+            {
+                if (typeof(_value) == typeof(_rule.allowed[i]) && _value == _rule.allowed[i])
+                {
+                    _found = true;
+                    break;
+                }
+            }
+
+            if (!_found) validate_fail($"{_label}: '{_value}' IS NOT AN ALLOWED VALUE");   // Reject if not found [1.3h.2]
+
+        break;
+
+        // array [1.3i]
+
         case "array":
 
-            // Type check [3.3h.1]
-            if (!is_array(_value)) throw $"{_label}: expected an array, got {typeof(_value)}";
+            if (!is_array(_value)) validate_fail($"{_label}: EXPECTED AN ARRAY, GOT {typeof(_value)}");   // Type check [1.3i.1]
 
-            // Length bounds [3.3h.2]
-            if (variable_struct_exists(_rule, "minlen") && array_length(_value) < _rule.minlen) throw $"{_label}: array shorter than {_rule.minlen}";
-            if (variable_struct_exists(_rule, "maxlen") && array_length(_value) > _rule.maxlen) throw $"{_label}: array longer than {_rule.maxlen}";
+            // Size limits [1.3i.2]
 
-            // items: one rule applied to every element [3.3h.3]
+            if (variable_struct_exists(_rule, "minlen") && array_length(_value) < _rule.minlen) validate_fail($"{_label}: ARRAY SIZE {array_length(_value)} IS BELOW MINLEN {_rule.minlen}");
+            if (variable_struct_exists(_rule, "maxlen") && array_length(_value) > _rule.maxlen) validate_fail($"{_label}: ARRAY SIZE {array_length(_value)} IS ABOVE MAXLEN {_rule.maxlen}");
+
+            // items: one rule applied to every element [1.3i.3]
+
             if (variable_struct_exists(_rule, "items"))
             {
                 for (var i = 0; i < array_length(_value); i++)
@@ -294,327 +347,530 @@ function validate_value(_value, _rule, _label)
                 }
             }
 
-            // positions: one rule per index [3.3h.4]
+            // positions: one rule per index [1.3i.4]
+
             if (variable_struct_exists(_rule, "positions"))
             {
-                if (array_length(_value) != array_length(_rule.positions)) throw $"{_label}: expected {array_length(_rule.positions)} elements, got {array_length(_value)}";
-
-                for (var i = 0; i < array_length(_value); i++)
+                for (var j = 0; j < array_length(_rule.positions); j++)
                 {
-                    validate_value(_value[i], _rule.positions[i], $"{_label}[{i}]");
+                    var _element = (j < array_length(_value)) ? _value[j] : undefined;
+
+                    validate_value(_element, _rule.positions[j], $"{_label}[{j}]");
                 }
+
+                if (array_length(_value) > array_length(_rule.positions)) validate_fail($"{_label}: ARRAY HAS {array_length(_value)} ELEMENTS BUT THE RULE ONLY DEFINES {array_length(_rule.positions)}");   // Extra elements beyond the last position [1.3i.5]
             }
 
         break;
 
-        // struct [3.3i]
+        // struct [1.3j]
+
         case "struct":
 
-            // Type check [3.3i.1]
-            if (!is_struct(_value)) throw $"{_label}: expected a struct, got {typeof(_value)}";
+            if (!is_struct(_value)) validate_fail($"{_label}: EXPECTED A STRUCT, GOT {typeof(_value)}");   // Type check [1.3j.1]
 
-            // fields: one rule per field [3.3i.2]
-            // A field is required unless its rule is nullable. A missing nullable
-            // field reads as undefined and passes the nullable check.
+            // fields: one rule per field [1.3j.2]
+            // A missing field reads as undefined and fails its own check.
+
             if (variable_struct_exists(_rule, "fields"))
             {
                 var _names = struct_get_names(_rule.fields);
 
                 for (var i = 0; i < array_length(_names); i++)
                 {
-                    var _field      = _names[i];
-                    var _field_rule = _rule.fields[$ _field];
+                    validate_value(_value[$ _names[i]], _rule.fields[$ _names[i]], $"{_label}.{_names[i]}");
+                }
 
-                    if (!variable_struct_exists(_value, _field) && _field_rule[$ "nullable"] != true) throw $"{_label}.{_field}: missing field";
+                // Unexpected fields [1.3j.3]
 
-                    validate_value(_value[$ _field], _field_rule, $"{_label}.{_field}");
+                var _given = struct_get_names(_value);
+
+                for (var k = 0; k < array_length(_given); k++)
+                {
+                    if (!variable_struct_exists(_rule.fields, _given[k])) validate_fail($"{_label}.{_given[k]}: UNEXPECTED FIELD");
                 }
             }
 
-            // strict: reject fields that the rule does not list [3.3i.3]
-            // Catches typos in optional fields, which would otherwise be ignored.
-            if (_rule[$ "strict"] == true)
-            {
-                var _given    = struct_get_names(_value);
-                var _declared = _rule[$ "fields"];
+            // sprite_index: index must exist in the sprite [1.3j.4]
+            // Runs after the fields have passed, so the sprite is already known to be valid.
 
-                for (var i = 0; i < array_length(_given); i++)
-                {
-                    if (is_undefined(_declared) || !variable_struct_exists(_declared, _given[i])) throw $"{_label}.{_given[i]}: unexpected field";
-                }
+            if (variable_struct_exists(_rule, "sprite_index"))
+            {
+                var _images    = sprite_get_number(_value[$ _rule.sprite_index.sprite]);
+                var _image_idx = _value[$ _rule.sprite_index.index];
+
+                if (_image_idx >= _images) validate_fail($"{_label}.{_rule.sprite_index.index}: {_image_idx} IS ABOVE MAX {_images - 1} FOR THIS SPRITE");
             }
 
         break;
 
-        // ds_list [3.3j]
+        // ds_list [1.3k]
+
         case "ds_list":
 
-            // Existence check [3.3j.1]
-            if (typeof(_value) != "ref" || !ds_exists(_value, ds_type_list)) throw $"{_label}: not a valid ds_list";
+            if (!validate_is_ds(_value, ds_type_list)) validate_fail($"{_label}: EXPECTED A VALID DS_LIST, GOT {typeof(_value)}");   // Existence check [1.3k.1]
 
-            // Size bounds [3.3j.2]
-            if (variable_struct_exists(_rule, "minlen") && ds_list_size(_value) < _rule.minlen) throw $"{_label}: list shorter than {_rule.minlen}";
-            if (variable_struct_exists(_rule, "maxlen") && ds_list_size(_value) > _rule.maxlen) throw $"{_label}: list longer than {_rule.maxlen}";
+            // Size limits [1.3k.2]
 
-            // positions: one rule per index [3.3j.3]
+            if (variable_struct_exists(_rule, "minlen") && ds_list_size(_value) < _rule.minlen) validate_fail($"{_label}: LIST SIZE {ds_list_size(_value)} IS BELOW MINLEN {_rule.minlen}");
+            if (variable_struct_exists(_rule, "maxlen") && ds_list_size(_value) > _rule.maxlen) validate_fail($"{_label}: LIST SIZE {ds_list_size(_value)} IS ABOVE MAXLEN {_rule.maxlen}");
+
+            // positions: one rule per index [1.3k.3]
+
             if (variable_struct_exists(_rule, "positions"))
             {
-                if (ds_list_size(_value) != array_length(_rule.positions)) throw $"{_label}: expected {array_length(_rule.positions)} entries, got {ds_list_size(_value)}";
-
-                for (var i = 0; i < ds_list_size(_value); i++)
+                for (var j = 0; j < array_length(_rule.positions); j++)
                 {
-                    validate_value(ds_list_find_value(_value, i), _rule.positions[i], $"{_label}[{i}]");
+                    var _entry = (j < ds_list_size(_value)) ? ds_list_find_value(_value, j) : undefined;
+
+                    validate_value(_entry, _rule.positions[j], $"{_label}[{j}]");
                 }
+
+                if (ds_list_size(_value) > array_length(_rule.positions)) validate_fail($"{_label}: LIST HAS {ds_list_size(_value)} ENTRIES BUT THE RULE ONLY DEFINES {array_length(_rule.positions)}");   // Extra entries beyond the last position [1.3k.4]
             }
 
         break;
 
-        // ds_map [3.3k]
+        // ds_map [1.3l]
+
         case "ds_map":
 
-            // Existence check [3.3k.1]
-            if (typeof(_value) != "ref" || !ds_exists(_value, ds_type_map)) throw $"{_label}: not a valid ds_map";
+            if (!validate_is_ds(_value, ds_type_map)) validate_fail($"{_label}: EXPECTED A VALID DS_MAP, GOT {typeof(_value)}");   // Existence check [1.3l.1]
 
-            // Size bounds [3.3k.2]
-            if (variable_struct_exists(_rule, "minlen") && ds_map_size(_value) < _rule.minlen) throw $"{_label}: map smaller than {_rule.minlen}";
-            if (variable_struct_exists(_rule, "maxlen") && ds_map_size(_value) > _rule.maxlen) throw $"{_label}: map larger than {_rule.maxlen}";
+            // Size limits [1.3l.2]
 
-            // fields: one rule per key [3.3k.3]
-            // A key is required unless its rule is nullable. A missing nullable
-            // key reads as undefined and passes the nullable check.
+            if (variable_struct_exists(_rule, "minlen") && ds_map_size(_value) < _rule.minlen) validate_fail($"{_label}: MAP SIZE {ds_map_size(_value)} IS BELOW MINLEN {_rule.minlen}");
+            if (variable_struct_exists(_rule, "maxlen") && ds_map_size(_value) > _rule.maxlen) validate_fail($"{_label}: MAP SIZE {ds_map_size(_value)} IS ABOVE MAXLEN {_rule.maxlen}");
+
+            // fields: one rule per key [1.3l.3]
+            // A missing key reads as undefined and fails its own check.
+
             if (variable_struct_exists(_rule, "fields"))
             {
                 var _keys = struct_get_names(_rule.fields);
 
                 for (var i = 0; i < array_length(_keys); i++)
                 {
-                    var _key      = _keys[i];
-                    var _key_rule = _rule.fields[$ _key];
+                    validate_value(ds_map_find_value(_value, _keys[i]), _rule.fields[$ _keys[i]], $"{_label}.{_keys[i]}");
+                }
 
-                    if (!ds_map_exists(_value, _key) && _key_rule[$ "nullable"] != true) throw $"{_label}.{_key}: missing key";
+                // Unexpected keys [1.3l.4]
 
-                    validate_value(ds_map_find_value(_value, _key), _key_rule, $"{_label}.{_key}");
+                var _extra_key = ds_map_find_first(_value);
+
+                while (!is_undefined(_extra_key))
+                {
+                    if (!variable_struct_exists(_rule.fields, string(_extra_key))) validate_fail($"{_label}.{_extra_key}: UNEXPECTED KEY");
+
+                    _extra_key = ds_map_find_next(_value, _extra_key);
                 }
             }
 
         break;
 
-        // custom [3.3l]
-        // No built-in checks. This rule exists only to carry a check callback,
-        // which runs after the switch [3.3n].
-        case "custom":
+        // default: unknown rule type [1.3m]
 
-            // The callback is required [3.3l.1]
-            if (!is_callable(_rule[$ "check"])) throw $"{_label}: custom rule has no check function";
-
-        break;
-
-        // default: unknown rule type [3.3m]
         default:
 
-            throw $"{_label}: unknown rule type '{_rule.type}'";
+            validate_fail($"{_label}: UNKNOWN RULE TYPE '{_rule.type}'");
     }
 
-    // check callback [3.3n]
+    // check callback [1.3n]
     // Any rule may carry a check(_value, _label) callback. It runs after the
-    // built-in checks have passed, so the value already has the right type and
-    // fields. Use it for checks that look at the value as a whole, such as a
-    // struct field that depends on a sibling field. Throws on failure.
+    // built-in checks have passed, so the value already has the right type.
+    // Use it when a limit depends on another value.
 
     if (is_callable(_rule[$ "check"])) _rule.check(_value, _label);
 }
 
+// validate_is_ds [1.4]
 
-// [4] EXAMPLE FUNCTION AND ITS SCHEMA //
+/// @function                       validate_is_ds(_value, _ds_type)
+/// @description                    True if _value is the id of an existing ds structure of that type. Accepts a plain number id or a ref id.
+/// @param        {Any}   _value    The value to check.
+/// @param        {Real}  _ds_type  ds_type_list, ds_type_map, etc.
+/// @returns      {Bool}
 
-// Schema registration [4.1]
-// One schema per function: an array of rules, one rule per argument, matched by position.
-// In real use, register each schema at the top level of the script that owns the function.
+function validate_is_ds(_value, _ds_type)
+{
+    if (!is_real(_value) && !is_int32(_value) && !is_int64(_value) && typeof(_value) != "ref") return false;
+
+    return ds_exists(_value, _ds_type);
+}
+
+// validate_fail [1.5]
+
+/// @function                         validate_fail(_message)
+/// @description                      Throws _message converted to UPPERCASE, so validation errors stand out from other errors. Every data failure in this script goes through here.
+/// @param        {String}  _message  The error message.
+
+function validate_fail(_message)
+{
+    throw string_upper(_message);
+}
+
+
+// [2] SCHEMA CHECKING //
+
+/**
+ * @description Checks that a schema is well formed when it is registered, so a
+ * mistake in a schema fails loudly at game start instead of silently switching
+ * off a check. Checks the shape of the schema only, never the data.
+ */
+
+// schema_check [2.1]
+
+/// @function                               schema_check(_function_name, _rules)
+/// @description                            Checks a whole schema: the name, the rule array, and every rule in it. Throws a SCHEMA ERROR on the first problem.
+/// @param        {String}  _function_name  Name the schema is registered under.
+/// @param        {Array}   _rules          One rule struct per argument.
+
+function schema_check(_function_name, _rules)
+{
+    if (!is_string(_function_name)) schema_fail("FUNCTION NAME MUST BE A STRING, GOT " + typeof(_function_name));
+    if (!is_array(_rules)) schema_fail($"{_function_name}: RULES MUST BE AN ARRAY, GOT {typeof(_rules)}");
+
+    for (var i = 0; i < array_length(_rules); i++)
+    {
+        schema_check_rule(_rules[i], $"{_function_name} RULE {i}");
+    }
+}
+
+// schema_check_rule [2.2]
+
+/// @function                      schema_check_rule(_rule, _path)
+/// @description                   Checks one rule, and every rule nested inside it through items, positions and fields. Throws a SCHEMA ERROR on the first problem.
+/// @param        {Struct}  _rule  The rule to check.
+/// @param        {String}  _path  Path to the rule, used in error messages.
+
+function schema_check_rule(_rule, _path)
+{
+    if (!is_struct(_rule)) schema_fail($"{_path}: RULE MUST BE A STRUCT, GOT {typeof(_rule)}");   // Rule shape [2.2a]
+
+    // Type [2.2b]
+    // Must be present, must be a string, and must be a known rule type.
+
+    if (!variable_struct_exists(_rule, "type")) schema_fail($"{_path}: RULE HAS NO TYPE");
+    if (!is_string(_rule.type)) schema_fail($"{_path}: TYPE MUST BE A STRING, GOT {typeof(_rule.type)}");
+
+    var _table = schema_check_table();
+
+    if (!variable_struct_exists(_table.options, _rule.type)) schema_fail($"{_path}: UNKNOWN RULE TYPE '{_rule.type}'");
+
+    var _allowed = _table.options[$ _rule.type];
+
+    // Options [2.2c]
+    // Every option on the rule must be known for this type, and be the right kind of value.
+
+    var _names = struct_get_names(_rule);
+
+    for (var i = 0; i < array_length(_names); i++)
+    {
+        var _name  = _names[i];
+        var _value = _rule[$ _name];
+
+        if (_name == "type") continue;
+
+        // Options every rule accepts
+
+        if (_name == "nullable") { schema_check_kind(_value, "bool", $"{_path}.{_name}");     continue; }
+        if (_name == "check")    { schema_check_kind(_value, "callable", $"{_path}.{_name}"); continue; }
+
+        // Options for this type only
+
+        if (!variable_struct_exists(_allowed, _name)) schema_fail($"{_path}: UNKNOWN OPTION '{_name}' FOR TYPE '{_rule.type}'");
+
+        schema_check_kind(_value, _allowed[$ _name], $"{_path}.{_name}");
+    }
+
+    // Required options [2.2d]
+
+    var _required = _table.required[$ _rule.type];
+
+    if (!is_undefined(_required))
+    {
+        for (var j = 0; j < array_length(_required); j++)
+        {
+            if (!variable_struct_exists(_rule, _required[j])) schema_fail($"{_path}: TYPE '{_rule.type}' NEEDS THE OPTION '{_required[j]}'");
+        }
+    }
+
+    // Limits [2.2e]
+    // A lower limit above its upper limit can never be satisfied.
+
+    if (variable_struct_exists(_rule, "min") && variable_struct_exists(_rule, "max") && _rule.min > _rule.max) schema_fail($"{_path}: MIN {_rule.min} IS ABOVE MAX {_rule.max}");
+    if (variable_struct_exists(_rule, "minlen") && variable_struct_exists(_rule, "maxlen") && _rule.minlen > _rule.maxlen) schema_fail($"{_path}: MINLEN {_rule.minlen} IS ABOVE MAXLEN {_rule.maxlen}");
+
+    // Bit-width limits [2.2f]
+    // For int32 and int64, min and max must themselves fit the bit width. For
+    // int64 the top limit is 2^63 - 1, which a real can only hold as 2^63.
+
+    if (_rule.type == "int32" || _rule.type == "int64")
+    {
+        var _bit_limit = (_rule.type == "int32") ? power(2, 31) : power(2, 63);
+        var _bounds    = ["min", "max"];
+
+        for (var m = 0; m < array_length(_bounds); m++)
+        {
+            if (!variable_struct_exists(_rule, _bounds[m])) continue;
+
+            var _bound = _rule[$ _bounds[m]];
+
+            if (_bound < -_bit_limit || _bound > _bit_limit - 1) schema_fail($"{_path}: {_bounds[m]} {_bound} DOES NOT FIT IN A SIGNED {_rule.type}");
+        }
+    }
+
+    // sprite_index fields [2.2g]
+    // Both names must be fields of this struct: the sprite an asset rule of kind sprite, the index a number rule.
+
+    if (variable_struct_exists(_rule, "sprite_index") && variable_struct_exists(_rule, "fields"))
+    {
+        var _sprite_rule = _rule.fields[$ _rule.sprite_index.sprite];
+        var _index_rule  = _rule.fields[$ _rule.sprite_index.index];
+
+        if (!is_struct(_sprite_rule) || _sprite_rule[$ "type"] != "asset" || _sprite_rule[$ "kind"] != "sprite") schema_fail($"{_path}.sprite_index: '{_rule.sprite_index.sprite}' MUST BE A FIELD WITH AN ASSET RULE OF KIND SPRITE");
+        if (!is_struct(_index_rule) || (_index_rule[$ "type"] != "real" && _index_rule[$ "type"] != "int32" && _index_rule[$ "type"] != "int64")) schema_fail($"{_path}.sprite_index: '{_rule.sprite_index.index}' MUST BE A FIELD WITH A NUMBER RULE");
+    }
+    else if (variable_struct_exists(_rule, "sprite_index")) schema_fail($"{_path}.sprite_index: NEEDS THE OPTION 'fields'");
+}
+
+// schema_check_kind [2.3]
+
+/// @function                       schema_check_kind(_value, _kind, _path)
+/// @description                    Checks that an option's value is the kind of value the table says it must be. The kinds "rule", "rules" and "rule_map" recurse into schema_check_rule.
+/// @param        {Any}     _value  The option's value.
+/// @param        {String}  _kind   The kind it must be (see schema_check_table).
+/// @param        {String}  _path   Path to the option, used in error messages.
+
+function schema_check_kind(_value, _kind, _path)
+{
+    switch (_kind)
+    {
+        case "real":
+
+            if (!is_real(_value) || is_nan(_value)) schema_fail($"{_path}: MUST BE A REAL NUMBER, GOT {typeof(_value)}");
+
+        break;
+
+        case "bool":
+
+            if (!is_bool(_value)) schema_fail($"{_path}: MUST BE A BOOL, GOT {typeof(_value)}");
+
+        break;
+
+        case "callable":
+
+            if (!is_callable(_value)) schema_fail($"{_path}: MUST BE A FUNCTION, GOT {typeof(_value)}");
+
+        break;
+
+        case "array_nonempty":
+
+            if (!is_array(_value)) schema_fail($"{_path}: MUST BE AN ARRAY, GOT {typeof(_value)}");
+            if (array_length(_value) == 0) schema_fail($"{_path}: MUST NOT BE EMPTY");
+
+        break;
+
+        case "number_kind":
+
+            if (!is_string(_value) || (_value != "whole" && _value != "decimal" && _value != "either")) schema_fail($"{_path}: MUST BE \"WHOLE\", \"DECIMAL\" OR \"EITHER\", GOT '{_value}'");
+
+        break;
+
+        case "asset_kind":
+
+            var _kinds = ["sprite", "sound", "object", "room", "font", "path", "script", "timeline", "sequence", "animcurve"];
+            var _found = false;
+
+            if (is_string(_value))
+            {
+                for (var i = 0; i < array_length(_kinds); i++)
+                {
+                    if (_value == _kinds[i]) { _found = true; break; }
+                }
+            }
+
+            if (!_found) schema_fail($"{_path}: UNKNOWN ASSET KIND '{_value}'");
+
+        break;
+
+        case "sprite_index":
+
+            if (!is_struct(_value) || !is_string(_value[$ "sprite"]) || !is_string(_value[$ "index"])) schema_fail($"{_path}: MUST BE A STRUCT WITH THE STRING FIELDS SPRITE AND INDEX, NAMING TWO FIELDS OF THE STRUCT");
+
+        break;
+
+        case "rule":
+
+            // One nested rule (items)
+
+            schema_check_rule(_value, _path);
+
+        break;
+
+        case "rules":
+
+            // An array of nested rules (positions)
+
+            if (!is_array(_value)) schema_fail($"{_path}: MUST BE AN ARRAY OF RULES, GOT {typeof(_value)}");
+
+            for (var j = 0; j < array_length(_value); j++)
+            {
+                schema_check_rule(_value[j], $"{_path}[{j}]");
+            }
+
+        break;
+
+        case "rule_map":
+
+            // A struct of nested rules (fields)
+
+            if (!is_struct(_value)) schema_fail($"{_path}: MUST BE A STRUCT OF RULES, GOT {typeof(_value)}");
+
+            var _names = struct_get_names(_value);
+
+            for (var k = 0; k < array_length(_names); k++)
+            {
+                schema_check_rule(_value[$ _names[k]], $"{_path}.{_names[k]}");
+            }
+
+        break;
+
+        default:
+
+            schema_fail($"{_path}: UNKNOWN KIND '{_kind}' IN THE OPTIONS TABLE");
+    }
+}
+
+// schema_check_table [2.4]
+
+/// @function               schema_check_table()
+/// @description            Returns the table of what each rule type accepts. Built on first use, so it does not depend on script load order. Each option maps to the kind of value it must be. To support a new option, add it here and to validate_value [1.3].
+/// @returns      {Struct}  { options, required }
+
+function schema_check_table()
+{
+    if (variable_global_exists("schema_table")) return global.schema_table;
+
+    var _options  = {};
+    var _required = {};
+
+    // Options per rule type, each with the kind of value it must be.
+    // nullable and check are accepted by every type, so they are not listed.
+
+    _options[$ "string"]    = { minlen: "real", maxlen: "real" };
+    _options[$ "real"]      = { number: "number_kind", min: "real", max: "real" };
+    _options[$ "int32"]     = { min: "real", max: "real" };
+    _options[$ "int64"]     = { min: "real", max: "real" };
+    _options[$ "bool"]      = {};
+    _options[$ "colour"]    = {};
+    _options[$ "asset"]     = { kind: "asset_kind" };
+    _options[$ "whitelist"] = { allowed: "array_nonempty" };
+    _options[$ "array"]     = { minlen: "real", maxlen: "real", items: "rule", positions: "rules" };
+    _options[$ "struct"]    = { fields: "rule_map", sprite_index: "sprite_index" };
+    _options[$ "ds_list"]   = { minlen: "real", maxlen: "real", positions: "rules" };
+    _options[$ "ds_map"]    = { minlen: "real", maxlen: "real", fields: "rule_map" };
+
+    // Options a type cannot work without.
+
+    _required[$ "whitelist"] = ["allowed"];
+
+    global.schema_table = { options: _options, required: _required };
+
+    return global.schema_table;
+}
+
+// schema_fail [2.5]
+
+/// @function                         schema_fail(_message)
+/// @description                      Throws _message with the prefix SCHEMA ERROR, converted to UPPERCASE, so a bad schema is easy to tell apart from bad data.
+/// @param        {String}  _message  The error message.
+
+function schema_fail(_message)
+{
+    throw string_upper("SCHEMA ERROR: " + _message);
+}
+
+
+// [3] SCHEMAS //
+
+/**
+ * @description One schema per function. Every function in the project that
+ * calls validate has its schema here, grouped by the system it belongs to. A
+ * schema is an array of rules, one per argument, in argument order.
+ */
+
+// example function [3.1]
+// One argument of every data type, in the order the example function takes them.
+// The same four values (string, real, bool, whitelist) repeat inside each container.
 
 schema_register("example",
 [
-    // Scalar rules
+    // string [3.1a]
 
-    { type: "string", minlen: 1, maxlen: 1 },
-    { type: "real", int: true, min: 0, max: 9 },
-    { type: "bool" },
+    { type: "string", minlen: 1, maxlen: 32 },   // Arg 0: _string
 
-    // Whitelist and asset rules
-    // allow_none lets -1 and noone through as "no asset".
+    // real [3.1b]
 
-    { type: "whitelist", allowed: [0, 90, "auto", true] },
-    { type: "asset", kind: "object", allow_none: true },
+    { type: "real", number: "whole", min: 0, max: 100 },   // Arg 1: _real
 
-    // Array rule
-    // Each slot has its own type and bounds.
+    // bool [3.1c]
 
-    { type: "array", minlen: 1, maxlen: 4, positions:
+    { type: "bool" },   // Arg 2: _bool
+
+    // whitelist [3.1d]
+    // Strict match on type and value: "ninety", "90" and 90 are three separate entries.
+
+    { type: "whitelist", allowed: ["ninety", "90", 90] },   // Arg 3: _white_list
+
+    // array [3.1e]
+    // Arg 4: _array
+    // An array holding one row, and the row holds four values, one rule per position.
+
+    { type: "array", minlen: 1, maxlen: 1, positions:
     [
-        { type: "real", int: true, min: 0, max: 10 },
-        { type: "string", minlen: 1, maxlen: 5 },
-        { type: "bool" }
+        { type: "array", positions:
+        [
+            { type: "string", minlen: 1, maxlen: 32 },
+            { type: "real", number: "whole", min: 0, max: 100 },
+            { type: "bool" },
+            { type: "whitelist", allowed: ["ninety", "90", 90] }
+        ]}
     ]},
 
-    // Struct rule
-    // Each field has its own type and bounds. d is optional (nullable), and
-    // strict rejects any field that is not listed, so a typo like "dd" fails.
+    // struct [3.1f]
+    // Arg 5: _struct
+    // Any field not listed here is rejected.
 
-    { type: "struct", strict: true, fields:
+    { type: "struct", fields:
     {
-        a: { type: "real", min: 0, max: 100 },
-        b: { type: "string", minlen: 1, maxlen: 20 },
-        c: { type: "bool" },
-        d: { type: "real", nullable: true }
+        a : { type: "string", minlen: 1, maxlen: 32 },
+        b : { type: "real", number: "whole", min: 0, max: 100 },
+        c : { type: "bool" },
+        d : { type: "whitelist", allowed: ["ninety", "90", 90] }
     }},
 
-    // ds_list rule
-    // Each entry has its own type and bounds.
+    // ds_list [3.1g]
+    // Arg 6: _list
+    // One rule per index. Entries beyond the last rule are rejected.
 
-    { type: "ds_list", minlen: 1, maxlen: 3, positions:
+    { type: "ds_list", positions:
     [
-        { type: "real", min: 0, max: 10 },
-        { type: "string", minlen: 1, maxlen: 5 },
-        { type: "string", minlen: 1, maxlen: 5 }
+        { type: "string", minlen: 1, maxlen: 32 },
+        { type: "real", number: "whole", min: 0, max: 100 },
+        { type: "bool" },
+        { type: "whitelist", allowed: ["ninety", "90", 90] }
     ]},
 
-    // ds_map rule
-    // Each key has its own type and bounds.
+    // ds_map [3.1h]
+    // Arg 7: _map
+    // One rule per key. Keys not listed here are rejected.
 
-    { type: "ds_map", minlen: 1, maxlen: 10, fields:
+    { type: "ds_map", fields:
     {
-        key: { type: "real", min: 0, max: 100 }
-    }},
-
-    // Colour rule
-
-    { type: "colour" },
-
-    // Optional real with an exclusive bound: undefined, or greater than 0.
-
-    { type: "real", nullable: true, min_exclusive: 0 },
-
-    // Custom rule
-    // The callback throws if the value is not acceptable.
-
-    { type: "custom", check: function(_value, _label)
-    {
-        if (!is_string(_value) || string_char_at(_value, 1) != "x") throw $"{_label}: must be a string starting with x";
-    }},
-
-    // Tilemap rule
-    // Rows of columns, indexed [row][column]. Optional (nullable). Each cell is a
-    // struct with exactly these fields; strict rejects any others.
-
-    { type: "array", nullable: true, minlen: 1, items:
-        { type: "array", minlen: 1, items:
-            { type: "struct", strict: true,
-
-                fields:
-                {
-                    // Sprite asset
-                    sprite: { type: "asset", kind: "sprite" },
-
-                    // Image index: whole number. The upper bound depends on the
-                    // sprite, so it is checked in the check callback below.
-                    index: { type: "real", int: true, min: 0 },
-
-                    // Rotation in degrees: one of four values
-                    angle: { type: "whitelist", allowed: [0, 90, 180, 270] },
-
-                    // Alpha: whole number from 0 to 99
-                    alpha: { type: "real", int: true, min: 0, max: 99 }
-                },
-
-                // index must be a valid image of this tile's own sprite.
-                // Runs after the fields have passed, so sprite is a real sprite.
-                check: function(_tile, _label)
-                {
-                    var _images = sprite_get_number(_tile.sprite);
-
-                    if (_tile.index >= _images) throw $"{_label}.index: {_tile.index} is outside the sprite's {_images} images";
-                }
-            }
-        }
-    }
-],
-
-// After hook: cross-argument check, runs once every rule above has passed.
-// Here arg 1 is used as an index into the list in arg 7.
-
-function(_args, _name)
-{
-    if (_args[1] >= ds_list_size(_args[7])) throw $"{_name}: arg 1 ({_args[1]}) is outside the list in arg 7 (size {ds_list_size(_args[7])})";
-});
-
-// Example function [4.2]
-// Shows the intended pattern: validate the arguments first, then run the body.
-
-function example(_letter, _number, _bool, _whitelist, _asset, _array, _struct, _list, _map, _colour, _optional, _custom, _tilemap)
-{
-    validate("example", [_letter, _number, _bool, _whitelist, _asset, _array, _struct, _list, _map, _colour, _optional, _custom, _tilemap]);
-}
-
-
-// [5] TEST CODE //
-
-// validate_test [5.1]
-
-/// @function validate_test()
-/// @description Builds a valid set of arguments and calls example(), which should pass. Call manually (e.g. from a test object's Create event). Requires obj_unit_test and spr_unit_test to exist. Cleans up its ds structures afterwards.
-
-function validate_test()
-{
-    // Array [5.1a]
-
-    var _test_array = [1, "1", true];
-
-    // Struct [5.1b]
-    // d is omitted on purpose: it is nullable, so the struct still passes.
-    // Add a field such as "dd : 1" to see the strict failure.
-
-    var _test_struct =
-    {
-        a : 1,
-        b : "1",
-        c : true
-    };
-
-    // ds_list [5.1c]
-
-    var _test_list = ds_list_create();
-    ds_list_add(_test_list, 1);
-    ds_list_add(_test_list, "1");
-    ds_list_add(_test_list, "true");
-
-    // ds_map [5.1d]
-
-    var _test_map = ds_map_create();
-    ds_map_add(_test_map, "key", 0);   // Remove this line to see the empty-map failure.
-
-    // Tilemap [5.1e]
-    // A 2 x 2 grid of the same tile. Things to try: index 99 (fails, the sprite
-    // has fewer images), angle 45 (not allowed), alpha 100 (above max), alpha
-    // 50.5 (not a whole number), or an extra field (rejected by strict).
-
-    var _tile = { sprite: spr_unit_test, index: 0, angle: 90, alpha: 50 };
-    var _test_tilemap = [[_tile, _tile], [_tile, _tile]];
-
-    // Call the example function [5.1f]
-    // The finally block guarantees cleanup even if validation throws.
-    // Things to try: pass noone for the asset (allowed), 0 for the optional
-    // real (fails, must be above 0), or 5 for arg 1 (fails the after hook,
-    // the list only has 3 entries).
-
-    try
-    {
-        example("A", 0, true, 90, obj_unit_test, _test_array, _test_struct, _test_list, _test_map, c_lime, undefined, "x1", _test_tilemap);
-        show_debug_message("validate_test: passed");
-    }
-    finally
-    {
-        // Cleanup [5.1g]
-
-        ds_list_destroy(_test_list);
-        ds_map_destroy(_test_map);
-    }
-}
+        string     : { type: "string", minlen: 1, maxlen: 32 },
+        real       : { type: "real", number: "whole", min: 0, max: 100 },
+        bool       : { type: "bool" },
+        white_list : { type: "whitelist", allowed: ["ninety", "90", 90] }
+    }}
+]);

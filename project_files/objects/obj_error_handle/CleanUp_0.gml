@@ -1,9 +1,8 @@
-// -----------------------------------------------------------------------------
-// PHASE 1 — CLEAN UP EVENT (CleanUp_0.gml)
-// -----------------------------------------------------------------------------
-
 // [1.1] Singleton cleanup //
-if (variable_global_exists("sentry") && global.sentry == id)
-{
-    variable_global_remove("sentry");
-}
+
+// A duplicate removes itself in Create before any state is set up, so it must
+// not touch the controller. Only the real controller clears the global.
+
+if (!variable_global_exists("sentry") || global.sentry != id) exit;
+
+global.sentry = noone;   // noone, not undefined, so instance_exists(global.sentry) in the Create guard stays safe

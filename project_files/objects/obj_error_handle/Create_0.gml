@@ -520,4 +520,3 @@ exception_unhandled_handler(function(_ex)
 
     return 0;
 });
-
